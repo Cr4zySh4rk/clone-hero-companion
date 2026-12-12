@@ -20,6 +20,7 @@ from .process import run as run_process
 import subprocess
 import tempfile
 import threading
+from contextlib import contextmanager, nullcontext
 import time
 from pathlib import Path
 
@@ -174,42 +175,55 @@ _PROGRESS_KEYS = {"frame", "fps", "bitrate", "total_size", "out_time_us", "out_t
                   "drop_frames", "speed", "progress"}
 
 
-def _encode(ff: str, src: Path, dst: Path, args: list[str], progress=None, total: float = 0.0,
-            pre: list[str] = ()) -> None:
-    """Run ffmpeg, reporting the percentage from its -progress output (needs `total` seconds).
-    pre: input options (hardware decoding) that go before -i."""
-    from .process import popen, terminate, kill_on_cancel
-    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-nostats", *pre, "-i", str(src), *args,
-           "-progress", "pipe:1", str(dst)]
+@contextmanager
+def _encoder_slot(progress=None):
+    """One of the encode_slots() CPU-heavy encode slots (cancel-aware)."""
     _cancel.check()
     if not _cancel.acquire(_ENCODES, blocking=False):
         if progress:
             progress(_("ingame.waiting_encoder"))
         _cancel.acquire(_ENCODES)
-    proc = None
     try:
-        proc = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-        last, errs = -1, []
-        with kill_on_cancel(proc):          # a cancel stops ffmpeg within a fraction of a second
-            for line in proc.stdout:
-                key, sep, val = line.strip().partition("=")
-                if sep and key in _PROGRESS_KEYS:
-                    if key == "out_time_us" and total and progress and val.isdigit():
-                        pct = min(99, int(int(val) / 1e6 / total * 100))
-                        if pct != last:
-                            last = pct
-                            progress(_("ingame.encoding_pct", pct=pct))
-                elif line.strip():
-                    errs.append(line.strip())
-            rc = proc.wait()
-        _cancel.check()
-    except BaseException:
-        if proc is not None:
-            terminate(proc, 3.0)
-        dst.unlink(missing_ok=True)
-        raise
+        yield
     finally:
         _ENCODES.release()
+
+
+def _encode(ff: str, src: Path, dst: Path, args: list[str], progress=None, total: float = 0.0,
+            pre: list[str] = (), tick=None, slot: bool = True) -> None:
+    """Run ffmpeg, reporting the percentage from its -progress output (needs `total` seconds).
+    pre: input options (hardware decoding, seeking) that go before -i.
+    tick(frames_done): reported instead of the percentage (chunks); slot=False: the caller holds the encode slot."""
+    from .process import popen, terminate, kill_on_cancel
+    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error", "-nostats", *pre, "-i", str(src), *args,
+           "-progress", "pipe:1", str(dst)]
+    with (_encoder_slot(progress) if slot else nullcontext()):
+        _cancel.check()
+        proc = None
+        try:
+            proc = popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            last, errs = -1, []
+            with kill_on_cancel(proc):          # a cancel stops ffmpeg within a fraction of a second
+                for line in proc.stdout:
+                    key, sep, val = line.strip().partition("=")
+                    if sep and key in _PROGRESS_KEYS:
+                        if tick is not None:
+                            if key == "frame" and val.isdigit():
+                                tick(int(val))
+                        elif key == "out_time_us" and total and progress and val.isdigit():
+                            pct = min(99, int(int(val) / 1e6 / total * 100))
+                            if pct != last:
+                                last = pct
+                                progress(_("ingame.encoding_pct", pct=pct))
+                    elif line.strip():
+                        errs.append(line.strip())
+                rc = proc.wait()
+            _cancel.check()
+        except BaseException:
+            if proc is not None:
+                terminate(proc, 3.0)
+            dst.unlink(missing_ok=True)
+            raise
     if rc != 0:
         dst.unlink(missing_ok=True)
         raise InGameError(_("ingame.ffmpeg_failed", detail=" ".join(errs)[-300:]))
@@ -240,27 +254,123 @@ def media_info(p: Path) -> dict:
 def encode_vp8(src: Path, dst: Path, pad: float = 0.0, progress=None) -> None:
     """The one place a video becomes VP8 WebM (padding with black included, so a video is never encoded twice).
     Tries the hardware paths hwvideo found (GPU decode/scale, rarely a GPU VP8 encode), each verified or
-    falling back, and always ends with the plain CPU path."""
+    falling back, and always ends with the plain CPU path. libvpx encodes of a long video run as several
+    frame-exact time chunks in parallel (see _encode_chunked); anything odd falls back to one encode."""
     ff = _ffmpeg()
     if not ff:
         raise InGameError(_("ingame.ffmpeg_needed"))
     info = media_info(src)
     total = (info["secs"] + pad) if info["secs"] else 0.0
     expect = 0
-    for path in hwvideo.plan():
-        pre, post = hwvideo.build(path, info["w"], info["h"], pad)
+    with hwvideo.conversion() as active:
+        chunks = hwvideo.plan_chunks(info["secs"], active)
+        for path in hwvideo.plan():
+            if chunks > 1 and not path.encode:
+                if _encode_chunked(ff, src, dst, path, info, pad, progress, chunks):
+                    return
+                chunks = 1                      # do not retry it on the next path
+            pre, post = hwvideo.build(path, info["w"], info["h"], pad)
+            try:
+                _encode(ff, src, dst, post, progress, total, pre)
+                if path.encode:          # a GPU-made VP8 file is only trusted when it checks out
+                    expect = expect or hwvideo.count_frames(ff, src)
+                    if not hwvideo.verify_output(ff, dst, expect):
+                        raise InGameError(_("ingame.ffmpeg_failed", detail="GPU output failed verification"))
+                return
+            except InGameError as e:
+                if path.key == "cpu":
+                    raise
+                dst.unlink(missing_ok=True)
+                hwvideo.note_failed(path, str(e))
+
+
+def _encode_chunked(ff: str, src: Path, dst: Path, path, info: dict, pad: float, progress, chunks: int) -> bool:
+    """Encode src as `chunks` frame-exact time chunks in parallel and join them losslessly into dst. True when dst
+    is done and verified. False (dst and all parts removed, the reason logged) when the caller should encode the
+    normal way. Cancellation raises Cancelled after every chunk's ffmpeg is stopped and the parts are removed."""
+    fps = hwvideo.probe_fps(ff, src)
+    frames = hwvideo.count_packets(ff, src) if fps else 0
+    secs = info["secs"]
+    if not fps or not frames or not secs or abs(frames - secs * fps) > max(2.0, 0.01 * frames):
+        log.info("Chunked encode skipped: not a clear constant frame rate (fps %s, %s frames, %.2f s)", fps, frames, secs)
+        return False
+    pad_frames = round(pad * fps) if pad > 0.001 else 0
+    plan = hwvideo.plan_frames(frames, fps, chunks, pad_frames)
+    expect = frames + pad_frames
+    done = [0] * len(plan)
+    plock = threading.Lock()
+    last = [-1]
+
+    def tick(i, n):
+        with plock:
+            done[i] = n
+            pct = min(99, sum(done) * 100 // max(1, expect))
+            if progress and pct != last[0]:
+                last[0] = pct
+                progress(_("ingame.encoding_pct", pct=pct))
+
+    parent = _cancel.current()
+    stop = threading.Event()                       # set on the first failure or when the job is cancelled
+    finished = threading.Event()
+    errors: list = []
+
+    def watch():
+        while not finished.is_set():
+            if parent is not None and parent.wait(0.1):
+                stop.set()
+                return
+            if parent is None and stop.wait(0.1):
+                return
+
+    def work(c, part):
         try:
-            _encode(ff, src, dst, post, progress, total, pre)
-            if path.encode:          # a GPU-made VP8 file is only trusted when it checks out
-                expect = expect or hwvideo.count_frames(ff, src)
-                if not hwvideo.verify_output(ff, dst, expect):
-                    raise InGameError(_("ingame.ffmpeg_failed", detail="GPU output failed verification"))
-            return
-        except InGameError as e:
-            if path.key == "cpu":
-                raise
+            with _cancel.bind(stop):
+                pre, post = hwvideo.build(path, info["w"], info["h"], 0.0, hwvideo.CHUNK_THREADS, c.pad_frames)
+                if c.seek:
+                    pre = [*pre, "-ss", f"{c.seek:.6f}"]
+                if c.limit is not None:
+                    post = [*post, "-frames:v", str(c.limit)]
+                _encode(ff, src, part, post, pre=pre, tick=lambda n: tick(c.index, n), slot=False)
+        except BaseException as e:             # noqa: BLE001 - reported to the caller below
+            errors.append(e)
+            stop.set()
+
+    tmp = Path(tempfile.mkdtemp(prefix=".chc-parts-", dir=str(dst.parent)))
+    ok = False
+    try:
+        parts = [tmp / f"part{c.index}.webm" for c in plan]
+        with _encoder_slot(progress):
+            threads = [threading.Thread(target=work, args=(c, p), daemon=True, name=f"chunk-{c.index}")
+                       for c, p in zip(plan, parts)]
+            threading.Thread(target=watch, daemon=True, name="chunk-cancel").start()
+            try:
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+            finally:
+                finished.set()
+        _cancel.check()
+        if errors:
+            log.warning("Chunked encode failed (%s); encoding in one piece", errors[0])
+            return False
+        lst = tmp / "parts.txt"
+        lst.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
+        r = run_process([ff, "-y", "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "concat", "-safe", "0",
+                         "-i", str(lst), "-c", "copy", str(dst)], capture_output=True, text=True, timeout=300)
+        if r.returncode != 0:
+            log.warning("Joining the chunks failed (%s); encoding in one piece", (r.stderr or "")[-200:])
+            return False
+        got = hwvideo.count_frames(ff, dst) if hwvideo.codec_of(ff, dst) == "vp8" else 0
+        if not got or abs(got - expect) > (1 if pad_frames else 0):
+            log.warning("Chunked encode has %s frames, expected %s; encoding in one piece", got, expect)
+            return False
+        ok = True
+        return True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if not ok:
             dst.unlink(missing_ok=True)
-            hwvideo.note_failed(path, str(e))
 
 
 PAD_MARK = ".padded"

@@ -17,6 +17,7 @@ import re
 import sys
 import tempfile
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -28,6 +29,17 @@ log = logging.getLogger(__name__)
 # Measured 2026-11-13 on a real 720p30 music video (60 s clip, 4 threads), same bitrate settings:
 #   good/cpu-used 5/4 slices      15.1 s   SSIM 0.974   (2.3.1 - 2.10.2)
 #   realtime/cpu-used 16/8 slices  9.2 s   SSIM 0.972   (now: 1.65x faster, same size, no visible change)
+# Measured 2026-12-12 on an 8-core M1 Air (4P+4E), a 3:46 720p30 H.264 source (6780 frames), same settings:
+#   1 encode x 4 threads (the old way)   22.8 s / 21.6 s
+#   1 encode x 8 threads                 39.4 s   (more threads in ONE libvpx encode is worse)
+#   2 chunks x 4 threads                 19.7 s
+#   4 chunks x 2 threads                 15.0 s / 15.3 s   (now: ~1.5x faster, see plan_chunks)
+#   VideoToolbox hardware decode         no gain
+#   (M1, later runs: 1x4 22.2/21.2 s, 4x2 15.1/14.7 s, 4x1 15.2 s, 6x1 13.9 s, 8x1 13.6 s)
+# libvpx with threads > 1 spin-waits, so it collapses when the CPU is oversubscribed (4-core Linux VM: 4 chunks x 2
+# threads > 85 s, 8x2 112 s, single encode 30.7 s), while single-thread chunks degrade gracefully (4x1 21.7 s,
+# 8x1 22.0 s). So every chunk is 1 thread and chunks = cpu cores (max 8) / running conversions.
+# Chunks are cut at exact frame numbers and joined losslessly.
 # No alt-ref/lag; token partitions (-slices, max 8) are what let libvpx VP8 use several threads in ffmpeg.
 VP8_RATE = ("-b:v", "2500k", "-crf", "10")
 VP8_SPEED = ("-deadline", "realtime", "-cpu-used", "16", "-auto-alt-ref", "0", "-lag-in-frames", "0", "-slices", "8")
@@ -51,16 +63,125 @@ def target_size(w: int, h: int, max_height: int = MAX_HEIGHT) -> tuple[int, int]
     return int(round(w * max_height / h / 2)) * 2, max_height
 
 
-def _pad_filter(pad: float) -> list[str]:
+def _pad_filter(pad: float, pad_frames: int | None = None) -> list[str]:
+    if pad_frames is not None:             # chunk 0 of a chunked encode: an exact number of black frames
+        return [f"tpad=start={pad_frames}:color=black"] if pad_frames > 0 else []
     return [f"tpad=start_duration={pad:.3f}:color=black"] if pad > 0.001 else []
 
 
-def vp8_args(threads: int | None = None, pad: float = 0.0, max_height: int = MAX_HEIGHT) -> list[str]:
+def vp8_args(threads: int | None = None, pad: float = 0.0, max_height: int = MAX_HEIGHT,
+             pad_frames: int | None = None) -> list[str]:
     """CPU path output arguments: no audio, at most `max_height` high, source fps, and `pad` seconds of black in
     front (the same single encode)."""
-    vf = _pad_filter(pad) + [f"scale=-2:'min({max_height},ih)'"]
+    vf = _pad_filter(pad, pad_frames) + [f"scale=-2:'min({max_height},ih)'"]
     return ["-map", "0:v:0", "-vf", ",".join(vf), "-c:v", "libvpx", "-pix_fmt", "yuv420p", *VP8_RATE, *VP8_SPEED,
             "-threads", str(threads or encode_threads())]
+
+
+# --------------------------------------------------------------- chunked encodes
+# One libvpx encode scales badly past ~4 threads, so a long video is cut into time chunks that encode in parallel
+# (1 thread each) and are joined with the concat demuxer, no re-encode. The cuts are frame-exact for constant
+# frame rate sources: chunk i seeks (accurately) to half a frame before its first frame and stops after its frame
+# count. Anything that is not clearly CFR is encoded the old way.
+CHUNK_THREADS = 1
+MIN_CHUNK_SECS = 20.0         # every chunk covers at least this much video
+MIN_CHUNKED_SECS = 40.0       # shorter videos are one encode
+_active = 0
+_active_lock = threading.Lock()
+
+
+def lanes() -> int:
+    """How many single-thread chunks all conversions together may encode at once."""
+    return max(1, min(8, os.cpu_count() or 2))
+
+
+@contextmanager
+def conversion():
+    """Wrap one whole video conversion; yields how many conversions run now, this one included."""
+    global _active
+    with _active_lock:
+        _active += 1
+        n = _active
+    try:
+        yield n
+    finally:
+        with _active_lock:
+            _active -= 1
+
+
+def plan_chunks(secs: float, active: int = 1, lanes_: int | None = None) -> int:
+    """Chunks for a video of `secs` seconds when `active` conversions (this one included) run."""
+    if secs < MIN_CHUNKED_SECS:
+        return 1
+    n = (lanes() if lanes_ is None else max(1, lanes_)) // max(1, active)
+    return max(1, min(n, int(secs // MIN_CHUNK_SECS)))
+
+
+@dataclass(frozen=True)
+class Chunk:
+    index: int
+    start: int                # first source frame
+    count: int | None         # source frames in it (None: to the end)
+    seek: float               # input -ss in seconds (0 = none)
+    limit: int | None         # -frames:v (None: to the end); chunk 0 includes the pad frames
+    pad_frames: int | None    # black frames in front (chunk 0 only)
+
+
+def plan_frames(frames: int, fps: float, chunks: int, pad_frames: int = 0) -> list[Chunk]:
+    """Frame-exact chunks of a CFR source with `frames` frames. Boundaries k_i = round(i * frames / chunks)."""
+    chunks = max(1, min(chunks, frames))
+    k = [round(i * frames / chunks) for i in range(chunks + 1)]
+    out = []
+    for i in range(chunks):
+        last = i == chunks - 1
+        count = k[i + 1] - k[i]
+        limit = None if last else count + (pad_frames if i == 0 else 0)
+        out.append(Chunk(i, k[i], None if last else count, 0.0 if i == 0 else round((k[i] - 0.5) / fps, 6),
+                         limit, (pad_frames if pad_frames else None) if i == 0 else None))
+    return out
+
+
+_FPS_SNAP = (24000 / 1001, 30000 / 1001, 60000 / 1001, 48000 / 1001, 120000 / 1001)
+
+
+def parse_fps(err: str) -> float:
+    """The constant frame rate from `ffmpeg -i` text; 0 when unknown or when the stream looks variable (the
+    average fps and the "tbr" guess of the base rate disagree). NTSC rates are snapped to their exact fractions."""
+    m = re.search(r"Video:.*?,\s*([\d.]+)\s*fps", err or "")
+    t = re.search(r"Video:.*?,\s*([\d.]+)(k?)\s*tbr", err or "")
+    if not m:
+        return 0.0
+    fps = float(m.group(1))
+    if t:
+        tbr = float(t.group(1)) * (1000 if t.group(2) else 1)
+        if abs(tbr - fps) > 0.01 * fps:
+            return 0.0
+    if fps <= 0:
+        return 0.0
+    for s in _FPS_SNAP:
+        if abs(fps - s) < 0.01:
+            return s
+    return fps
+
+
+def probe_fps(ff: str, p: Path) -> float:
+    try:
+        err = run_process([ff, "-hide_banner", "-i", str(p)], capture_output=True, text=True, timeout=30).stderr
+    except Exception:
+        return 0.0
+    return parse_fps(err)
+
+
+def count_packets(ff: str, p: Path) -> int:
+    """Video frames (packets) in a file without decoding it; 0 when it can't be read."""
+    try:
+        r = run_process([ff, "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(p), "-map", "0:v:0",
+                         "-c", "copy", "-f", "framecrc", "-"], capture_output=True, text=True, timeout=300)
+    except Exception:
+        return 0
+    if r.returncode != 0:
+        return 0
+    return sum(1 for line in (r.stdout or "").splitlines() if line and not line.startswith("#"))
 
 
 # --------------------------------------------------------------- paths
@@ -79,10 +200,14 @@ CPU = HwPath("cpu", "", "")
 _DECODE_NAMES = {"cuda": "NVIDIA", "videotoolbox": "VideoToolbox", "d3d11va": "Direct3D 11", "vaapi": "VAAPI"}
 
 
-def build(path: HwPath, w: int = 0, h: int = 0, pad: float = 0.0, threads: int | None = None) -> tuple[list[str], list[str]]:
-    """(arguments before -i, arguments after it) for this path. Source size (w, h) decides on GPU scaling."""
+def build(path: HwPath, w: int = 0, h: int = 0, pad: float = 0.0, threads: int | None = None,
+          pad_frames: int | None = None) -> tuple[list[str], list[str]]:
+    """(arguments before -i, arguments after it) for this path. Source size (w, h) decides on GPU scaling.
+    pad_frames (chunked encodes) replaces `pad` with an exact number of black frames."""
+    if pad_frames is not None:
+        pad = pad_frames / 1000.0 if pad_frames > 0 else 0.0     # only "is there padding" matters below
     if path.key == "cpu":
-        return [], vp8_args(threads, pad)
+        return [], vp8_args(threads, pad, pad_frames=pad_frames)
     size = target_size(w, h)
     gpu_frames = bool(size) and path.gpu_scale and not pad     # scale on the GPU, only without padding
     if path.key == "vaapi_enc":
@@ -92,7 +217,7 @@ def build(path: HwPath, w: int = 0, h: int = 0, pad: float = 0.0, threads: int |
             vf = [f"scale_vaapi=w={size[0]}:h={size[1]}:format=nv12"] if size else ["scale_vaapi=format=nv12"]
         else:                    # padding is a software filter: decode on the GPU, pad+scale, upload, encode
             pre = ["-hwaccel", "vaapi", *pre]
-            vf = _pad_filter(pad) + ([f"scale={size[0]}:{size[1]}"] if size else []) + ["format=nv12", "hwupload"]
+            vf = _pad_filter(pad, pad_frames) + ([f"scale={size[0]}:{size[1]}"] if size else []) + ["format=nv12", "hwupload"]
         return pre, ["-map", "0:v:0", "-vf", ",".join(vf), "-c:v", "vp8_vaapi", *VP8_RATE[:2]]
     # GPU decode, libvpx encode
     out = ["-map", "0:v:0", "-c:v", "libvpx", "-pix_fmt", "yuv420p", *VP8_RATE, *VP8_SPEED,
@@ -107,7 +232,7 @@ def build(path: HwPath, w: int = 0, h: int = 0, pad: float = 0.0, threads: int |
         pre = ["-hwaccel", path.key]
         if path.key == "vaapi":
             pre += ["-vaapi_device", path.device]
-        vf = _pad_filter(pad) + [f"scale=-2:'min({MAX_HEIGHT},ih)'"]
+        vf = _pad_filter(pad, pad_frames) + [f"scale=-2:'min({MAX_HEIGHT},ih)'"]
     return pre, [*out[:2], "-vf", ",".join(vf), *out[2:]]
 
 
