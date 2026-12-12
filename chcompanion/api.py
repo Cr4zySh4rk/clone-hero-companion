@@ -846,66 +846,40 @@ def _friends(h, c, method: str, path: str, q: dict, body: dict) -> bool:
     return False
 
 
-def _unique_setlist(c, name: str, friend: str = "") -> str:
-    """A free local setlist name. On a collision (a file, or the derived Favourites list) append ' (from <friend>)',
-    then a number if even that is taken."""
+def _unique_setlist(c, name: str, friend: str = "", reserved: set | None = None) -> str:
+    """A free local setlist name. On a collision (a file, the derived Favourites list, or a name in `reserved`,
+    which collects names handed out in the same batch) append ' (from <friend>)', then a number."""
     from . import setlists as sl
     base = sl.safe(name)
     d = sl.setlists_dir(c.data_dir)
+    reserved = reserved if reserved is not None else set()
 
     def taken(n):
-        return (d / (n + ".setlist")).exists() or n.lower() == "favourites"
-    if not taken(base):
-        return base
-    base = sl.safe(f"{base} ({_('friends.from', name=friend)})") if friend else base
-    out, n = base, 1
-    while taken(out):
-        n += 1
-        out = f"{base} ({n})"
+        return (d / (n + ".setlist")).exists() or n.lower() == "favourites" or n.lower() in reserved
+    if taken(base):
+        base = sl.safe(f"{base} ({_('friends.from', name=friend)})") if friend else base
+        out, n = base, 1
+        while taken(out):
+            n += 1
+            out = f"{base} ({n})"
+        base = out
+    reserved.add(base.lower())
+    return base
+
+
+def _dedupe(rows) -> list[dict]:
+    seen, out = set(), []
+    for r in rows:
+        if r["song_key"] not in seen:
+            seen.add(r["song_key"])
+            out.append(r)
     return out
 
 
-def _install_friend(c, body: dict) -> dict:
-    """Install the missing charts of a friend's shared list through the normal pipeline (resolve_favourite:
-    recorded source, then Chorus Encore, then RhythmVerse; the charter must match; download_first_working falls
-    back to the next candidate) and, if asked, star them and write a Clone Hero .setlist from the local copies.
-    A wanted setlist name that already exists becomes "<name> (from <friend>)". addToSetlist appends to one of mine.
-    body: friend, list {kind: favorites|setlist, name}, keys? (a subset), install (default true), process
-    (video, lyrics, metadata; default true), favourite (also add to my favourites), setlist (new local name)."""
-    from .cloud import CloudError, resolve_favourite
-    data = c.friends.friend_lists(body.get("friend", ""))
-    spec = body.get("list") or {}
-    if spec.get("kind") == "setlist":
-        lst = next((x for x in data["setlists"] if x["name"] == spec.get("name")), None)
-        if lst is None:
-            raise CloudError(_("friends.list_gone"), 404)
-        rows = lst["items"]
-    else:
-        rows = data["favorites"]
-    keys = set(body.get("keys") or [])
-    if keys:
-        rows = [r for r in rows if r["song_key"] in keys]
-    fdata = data.get("friend") or {}
-    fname = fdata.get("name") or fdata.get("username") or ""
-    append = str(body.get("addToSetlist") or "")              # per-song: add to one of MY existing setlists
-    name = append or (_unique_setlist(c, body["setlist"], fname) if body.get("setlist") else None)
-    process = bool(body.get("process", True))
-    want_fav = bool(body.get("favourite"))
-    find = c.friends.matcher()
-    have, todo, seen = [], [], set()
-    for r in rows:
-        if r["song_key"] in seen:
-            continue
-        seen.add(r["song_key"])
-        s = find(r)
-        if s is not None:
-            have.append(s)
-        else:
-            todo.append(r)
-    if want_fav and have:
-        c.libmgr.set_fav(have, True)
-    if body.get("install", True) is False:
-        todo = []
+def _resolve_jobs(c, todo: list[dict], process: bool, fav_keys: set) -> tuple[dict, list, int]:
+    """Look up each missing chart once (recorded source, Chorus Encore, RhythmVerse) and make its download job.
+    Returns ({song_key: Job}, [song_keys nobody has], lookup failures)."""
+    from .cloud import resolve_favourite
 
     def one(r):
         try:
@@ -914,7 +888,7 @@ def _install_friend(c, body: dict) -> dict:
             log.info("Chart lookup failed for %s: %s", r.get("name"), e)
             return r, False
 
-    jobs, missing, failed = [], [], 0
+    jobs, missing, failed = {}, [], 0
     with ThreadPoolExecutor(4) as ex:
         for r, item in ex.map(one, todo):
             if item is False:
@@ -922,17 +896,101 @@ def _install_friend(c, body: dict) -> dict:
             elif item is None:
                 missing.append(r["song_key"])
             else:
-                jobs.append(Job("download", f"Download: {item['artist']} - {item['name']}", item=item,
-                                options={"process": process, "mark_fav": want_fav, "fav_charter": r.get("charter") or "",
-                                         "fav_checksum": r.get("checksum") or "",
-                                         "fav_row": {k: r.get(k) for k in ("artist", "name", "charter", "checksum", "source")}},
-                                priority=PRIO_USER))
-    if name:
-        c.queue_friend_setlist(name, list(rows), jobs, append=bool(append))
+                jobs[r["song_key"]] = Job(
+                    "download", f"Download: {item['artist']} - {item['name']}", item=item,
+                    options={"process": process, "mark_fav": r["song_key"] in fav_keys, "fav_charter": r.get("charter") or "",
+                             "fav_checksum": r.get("checksum") or "",
+                             "fav_row": {k: r.get(k) for k in ("artist", "name", "charter", "checksum", "source")}},
+                    priority=PRIO_USER)
+    return jobs, missing, failed
+
+
+def _install_friend(c, body: dict) -> dict:
+    """Install the missing charts of a friend's shared list through the normal pipeline (resolve_favourite:
+    recorded source, then Chorus Encore, then RhythmVerse; the charter must match; download_first_working falls
+    back to the next candidate) and, if asked, star them and write a Clone Hero .setlist from the local copies.
+    A wanted setlist name that already exists becomes "<name> (from <friend>)". addToSetlist appends to one of mine.
+    body: friend, list {kind: favorites|setlist|all|setlists|everything, name}, keys? (a subset), install (default
+    true), process (video, lyrics, metadata; default true), favourite (also add to my favourites), setlist (new
+    local name), addToSetlist.
+    "all" is favourites plus every setlist, de-duplicated (for a cross-list selection). "setlists" recreates every
+    shared setlist; "everything" also stars the favourites. Each chart is downloaded once, and each local setlist
+    is written when the downloads it needs have finished."""
+    from .cloud import CloudError
+    data = c.friends.friend_lists(body.get("friend", ""))
+    spec = body.get("list") or {}
+    kind = spec.get("kind") or "favorites"
+    favs, sls = data["favorites"], data["setlists"]
+    if kind == "setlist":
+        lst = next((x for x in sls if x["name"] == spec.get("name")), None)
+        if lst is None:
+            raise CloudError(_("friends.list_gone"), 404)
+        rows = lst["items"]
+    elif kind == "all":
+        rows = favs + [r for x in sls for r in x["items"]]
+    elif kind == "setlists":
+        rows = [r for x in sls for r in x["items"]]
+    elif kind == "everything":
+        rows = favs + [r for x in sls for r in x["items"]]
     else:
-        for j in jobs:
-            c.jobs.submit(j)
-    return {"queued": len(jobs), "alreadyHave": len(have), "notFound": missing, "failed": failed, "setlist": name}
+        rows = favs
+    keys = set(body.get("keys") or [])
+    if keys:
+        rows = [r for r in rows if r["song_key"] in keys]
+    rows = _dedupe(rows)
+    fdata = data.get("friend") or {}
+    fname = fdata.get("name") or fdata.get("username") or ""
+    process = bool(body.get("process", True))
+    multi = kind in ("setlists", "everything")
+
+    # the local setlists to write: [(name, rows, append)]
+    plans = []
+    if multi:
+        reserved: set = set()
+        for x in sls:
+            its = _dedupe(r for r in x["items"] if not keys or r["song_key"] in keys)
+            if its:
+                plans.append((_unique_setlist(c, x["name"], fname, reserved), its, False))
+    else:
+        append = str(body.get("addToSetlist") or "")          # per-song: add to one of MY existing setlists
+        name = append or (_unique_setlist(c, body["setlist"], fname) if body.get("setlist") else None)
+        if name:
+            plans.append((name, rows, bool(append)))
+
+    # which songs become my favourites
+    fav_keys = {r["song_key"] for r in rows} if body.get("favourite") else set()
+    if kind == "everything":
+        fav_keys |= {r["song_key"] for r in favs if not keys or r["song_key"] in keys}
+
+    find = c.friends.matcher()
+    have, todo = [], []
+    for r in rows:
+        s = find(r)
+        if s is None:
+            todo.append(r)
+        elif r["song_key"] in fav_keys:
+            have.append(s)
+    n_have = len(rows) - len(todo)
+    if have:
+        c.libmgr.set_fav(have, True)
+    if body.get("install", True) is False:
+        todo = []
+
+    by_key, missing, failed = _resolve_jobs(c, todo, process, fav_keys)
+    jobs = list(by_key.values())
+
+    def jobs_of(prows):
+        return [by_key[r["song_key"]] for r in prows if r["song_key"] in by_key]
+    if len(plans) == 1 and len(jobs_of(plans[0][1])) == len(jobs):      # one setlist owns every download
+        name, prows, append = plans[0]
+        c.queue_friend_setlist(name, list(prows), jobs_of(prows), append=append)
+    else:
+        for name, prows, append in plans:
+            c.register_friend_setlist(name, list(prows), jobs_of(prows), append=append)       # before any job is submitted: none can finish unseen
+        c.submit_friend_jobs(jobs)
+    names = [p[0] for p in plans]
+    return {"queued": len(jobs), "alreadyHave": n_have, "notFound": missing, "failed": failed,
+            "setlist": names[0] if names else None, "setlists": names}
 
 
 def _missing_favs(c) -> list[dict]:

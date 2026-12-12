@@ -515,6 +515,13 @@ dialog h2 { overflow-wrap: anywhere; line-height: 1.1; }
 .fr-card > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .fr-card[open] > summary { margin-bottom: 8px; }
 .fr-song[hidden], .fr-card[hidden] { display: none; }
+.fr-song > input[type=checkbox], .fr-tools .frSelAll { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; }
+.fr-quick .fr-tools .primary { flex: 0 1 auto; }
+.fr-selbar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 10px 14px; margin: 12px 0 0; background: var(--panel-3); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 -6px 18px rgba(0,0,0,.35); }
+.fr-selbar[hidden] { display: none; }
+.fr-selbar b { flex: 1 1 100%; }
+@media (min-width: 761px) { .fr-selbar b { flex: 0 0 auto; margin-right: 6px; } }
+@media (max-width: 760px) { .fr-selbar button { flex: 1 1 auto; } .fr-row { flex-wrap: wrap; } .fr-row .who { flex-basis: 140px; } }
 .fr-song .t { min-width: 120px; }
 .fr-song { flex-wrap: wrap; }
 #frFilter { width: 100%; max-width: 420px; }

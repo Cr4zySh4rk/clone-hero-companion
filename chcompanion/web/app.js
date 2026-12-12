@@ -85,7 +85,7 @@ function show(view) {
   if (view === "jobs") renderJobs();
   if (view === "charts" && !charts.loaded) searchCharts(1);
   if (view === "profile") { const o = profNext; profNext = null; loadProfile(o || {}); }
-  if (view === "friends") { fr.page = null; loadFriends(); }
+  if (view === "friends") { fr.page = fr.openNext || null; fr.openNext = null; fr.sel = new Set(); loadFriends(true); }
   if (view === "leaderboards") loadLeaderboards();
 }
 $("#nav").addEventListener("click", (e) => {
@@ -1102,7 +1102,7 @@ async function syncNow() {
 
 
 /* ================================================================ friends and sharing */
-const fr = { status: null, view: null, page: null, data: null, busy: false };
+const fr = { status: null, view: null, page: null, data: null, busy: false, sel: new Set(), openNext: null };
 async function pollFriends() {
   try {
     fr.status = await api("/api/friends/status");
@@ -1177,8 +1177,9 @@ async function loadFriends(keepPage) {
     ${v.outgoing.length ? `<div class="fr-card"><h3>${esc(tr("friends.outgoing"))}</h3>${v.outgoing.map((p) => `<div class="fr-row">${avatar(p)}${who(p)}
       <button data-rm="${esc(p.id)}"${dis}>${esc(tr("friends.cancel"))}</button></div>`).join("")}</div>` : ""}
     <div class="fr-card"><h3>${esc(tr("friends.list_title"))}</h3>${v.friends.length ? v.friends.map((p) => `<div class="fr-row click" data-open="${esc(p.id)}">${avatar(p)}${who(p)}
-      <button data-prof="${esc(p.id)}">${esc(tr("friends.view_profile"))}</button><button data-unf="${esc(p.id)}" data-nm="${esc(p.name || p.username || "")}"${dis}>${esc(tr("friends.unfriend"))}</button></div>`).join("") : `<p class="hint">${esc(tr("friends.none"))}</p>`}</div>`;
+      <button class="primary" data-lists="${esc(p.id)}">${esc(tr("friends.view_lists"))}</button><button data-prof="${esc(p.id)}">${esc(tr("friends.view_profile"))}</button><button data-unf="${esc(p.id)}" data-nm="${esc(p.name || p.username || "")}"${dis}>${esc(tr("friends.unfriend"))}</button></div>`).join("") : `<p class="hint">${esc(tr("friends.none"))}</p>`}</div>`;
   bindShare(body); paintShare();
+  $$("#friendsBody [data-lists]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); fr.page = b.dataset.lists; fr.sel = new Set(); renderFriendPage(); });
   $$("#friendsBody [data-prof]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); profNext = { friendId: b.dataset.prof }; show("profile"); });
   if ($("#frUserBox")) bindUsernameBox($("#frUserBox"), () => loadFriends());
   $("#frCopy").onclick = async () => {
@@ -1201,7 +1202,7 @@ async function loadFriends(keepPage) {
     try { await api("/api/friends/remove", { id: b.dataset.unf }); } catch (err) { toast(err.message, 4500); }
     await pollFriends(); loadFriends();
   });
-  $$("#friendsBody [data-open]").forEach((r) => r.onclick = () => { fr.page = r.dataset.open; renderFriendPage(); });
+  $$("#friendsBody [data-open]").forEach((r) => r.onclick = () => { fr.page = r.dataset.open; fr.sel = new Set(); renderFriendPage(); });
 }
 async function renderFriendPage() {
   const body = $("#friendsBody");
@@ -1218,27 +1219,48 @@ async function renderFriendPage() {
     body.innerHTML = head + `<p class="hint">${esc(tr("friends.nothing_shared", { name: fname }))}</p>`;
     return back();
   }
-  const list = (key, title, items, isFav) => {
+  const list = (key, title, items) => {
     const miss = items.filter((x) => !x.present).length;
     const sum = `${tr("friends.song_count", { count: items.length })}${miss ? " · " + tr("friends.missing_count", { count: miss }) : ""}`;
     return `<details class="fr-card" data-list="${esc(key)}" data-title="${esc(title.toLowerCase())}"><summary><b>${esc(title)}</b> <span class="hint">${esc(sum)}</span></summary>
-      <div class="fr-tools"><label class="inline"><input type="checkbox" class="frProc" checked> <span>${esc(tr("charts.then_process"))}</span></label>
+      <div class="fr-tools"><label class="inline" title="${esc(tr("friends.sel_all"))}"><input type="checkbox" class="frSelAll" aria-label="${esc(tr("friends.sel_all"))}"${items.length ? "" : " disabled"}></label>
         <button data-do="install"${miss && !ro ? "" : " disabled"}>${esc(tr("friends.install_missing"))}</button>
         <button class="primary" data-do="setlist"${ro || !items.length ? " disabled" : ""}>${esc(tr("friends.copy_setlist"))}</button>
         <button data-do="favs"${ro || !items.length ? " disabled" : ""}>${esc(tr("friends.add_favs"))}</button></div>
-      ${items.map((x) => `<div class="fr-song" data-q="${esc((x.name + " " + x.artist + " " + x.charter).toLowerCase())}"><div class="t"><b>${esc(x.name)}</b><span>${esc(x.artist)}${x.artist && x.charter ? " · " : ""}${esc(x.charter)}</span></div>
+      ${items.map((x) => `<div class="fr-song" data-q="${esc((x.name + " " + x.artist + " " + x.charter).toLowerCase())}"><input type="checkbox" class="frSel" data-key="${esc(x.song_key)}" aria-label="${esc(x.name)}"><div class="t"><b>${esc(x.name)}</b><span>${esc(x.artist)}${x.artist && x.charter ? " · " : ""}${esc(x.charter)}</span></div>
         <span class="${x.present ? "have" : "miss"}">${esc(tr(x.present ? "friends.in_library" : "friends.not_installed"))}</span>
-        <button data-dl="${esc(x.song_key)}"${x.present || ro ? " disabled" : ""}>${esc(tr("friends.song_download"))}</button>
-        <button data-fav="${esc(x.song_key)}"${dis}>${esc(tr("friends.add_fav"))}</button>
-        <button data-sl="${esc(x.song_key)}"${dis}>${esc(tr("lib.act.setlist"))}</button></div>`).join("")}</details>`;
+        <button data-dl="${esc(x.song_key)}"${x.present || ro ? " disabled" : ""}>${esc(tr("friends.song_download"))}</button></div>`).join("")}</details>`;
   };
-  const cards = (d.favorites.length ? list("fav", tr("friends.fav_title"), d.favorites, true) : "") +
-    d.setlists.map((s, i) => list("sl:" + i, s.name, s.items, false)).join("");
-  body.innerHTML = head + `<div class="fr-card"><b>${esc(fname)}</b>
-      <p class="hint">${esc(tr("friends.fav_count", { count: d.favorites.length }))} · ${esc(tr("friends.sets_count", { count: d.setlists.length }))}</p>
+  const cards = (d.favorites.length ? list("fav", tr("friends.fav_title"), d.favorites) : "") +
+    d.setlists.map((s, i) => list("sl:" + i, s.name, s.items)).join("");
+  const uniq = new Map();
+  [...d.favorites, ...d.setlists.flatMap((x) => x.items)].forEach((x) => uniq.set(x.song_key, x));
+  const missAll = [...uniq.values()].filter((x) => !x.present).length;
+  const bro = (off) => (ro || off ? " disabled" : "");
+  body.innerHTML = head + `<div class="fr-card fr-quick"><b>${esc(fname)}</b>
+      <p class="hint">${esc(tr("friends.fav_count", { count: d.favorites.length }))} · ${esc(tr("friends.sets_count", { count: d.setlists.length }))}${missAll ? " · " + esc(tr("friends.missing_count", { count: missAll })) : ""}</p>
+      <div class="fr-tools"><button class="primary" data-all="everything"${bro(!uniq.size)}>${esc(tr("friends.dl_everything"))}</button>
+        <button data-all="favorites"${bro(!d.favorites.length)}>${esc(tr("friends.dl_favs"))}</button>
+        <button data-all="setlists"${bro(!d.setlists.length)}>${esc(tr("friends.dl_sets"))}</button>
+        <label class="inline"><input type="checkbox" id="frProc" checked> <span>${esc(tr("charts.then_process"))}</span></label></div>
       <input type="search" id="frFilter" placeholder="${esc(tr("friends.filter_ph"))}" autocomplete="off"></div>
-    <div id="frLists">${cards}</div><p class="hint" id="frNoMatch" hidden>${esc(tr("friends.no_match"))}</p>`;
+    <div id="frLists">${cards}</div><p class="hint" id="frNoMatch" hidden>${esc(tr("friends.no_match"))}</p>
+    <div class="fr-selbar" id="frSelBar" hidden><b id="frSelN"></b>
+      <button class="primary" data-sel="dl"${dis}>${esc(tr("friends.song_download"))}</button><button data-sel="fav"${dis}>${esc(tr("friends.add_favs"))}</button>
+      <button data-sel="sl"${dis}>${esc(tr("friends.sel_setlist"))}</button><button data-sel="clear">${esc(tr("friends.sel_clear"))}</button></div>`;
   back();
+  const known = new Set(uniq.keys());
+  fr.sel = new Set([...fr.sel].filter((k) => known.has(k)));
+  const proc = () => $("#frProc").checked;
+  const syncSel = () => {          // checkboxes, per-list "select all" states and the bar follow fr.sel (hidden rows stay ticked)
+    $$("#frLists .frSel").forEach((c) => { c.checked = fr.sel.has(c.dataset.key); });
+    $$("#frLists .fr-card").forEach((card) => {
+      const all = $$(".frSel", card), n = all.filter((c) => c.checked).length, h = $(".frSelAll", card);
+      h.checked = !!all.length && n === all.length; h.indeterminate = n > 0 && n < all.length;
+    });
+    $("#frSelBar").hidden = !fr.sel.size;
+    $("#frSelN").textContent = tr("friends.selected", { count: fr.sel.size });
+  };
   $("#frFilter").oninput = (e) => {
     const q = e.target.value.trim().toLowerCase(); let any = false;
     $$("#frLists .fr-card").forEach((card) => {
@@ -1248,45 +1270,56 @@ async function renderFriendPage() {
     });
     $("#frNoMatch").hidden = any;
   };
+  const go = async (spec, extra, btn, clearSel) => {
+    $$("#friendsBody button").forEach((b) => { b.dataset.was = b.disabled ? "1" : ""; b.disabled = true; });
+    try {
+      const r = await api("/api/friends/install", { friend: fr.page, list: spec, process: proc(), ...extra });
+      let m = r.queued ? tr("toast.downloading", { count: r.queued }) : "";
+      if ((r.setlists || []).length > 1) m += (m ? " · " : "") + tr("friends.setlists_queued", { count: r.setlists.length });
+      else if (r.setlist) m += (m ? " · " : "") + tr("friends.setlist_queued", { name: r.setlist });
+      if (r.notFound.length) m += (m ? " · " : "") + tr("toast.not_found_online", { count: r.notFound.length });
+      if (r.failed) m += (m ? " · " : "") + tr("cloud.lookup_failed", { count: r.failed });
+      const jobs = r.queued || r.setlist;
+      toast((m || tr("friends.nothing_to_do")) + (jobs ? " · " + tr("friends.view_jobs") : ""), 6000, jobs ? () => show("jobs") : null);
+      if (jobs) { fr.watch = true; fr.watchBusy = true; }
+      if (clearSel) fr.sel = new Set();
+      pollJobs(true); lib.version = -1; loadCloud();
+    } catch (e) { toast(e.message, 4500); }
+    renderFriendPage();
+  };
+  $$("#friendsBody [data-all]").forEach((b) => b.onclick = () => {
+    const k = b.dataset.all;
+    go({ kind: k }, k === "favorites" ? { favourite: true } : {}, b);
+  });
+  $$("#frLists .frSel").forEach((c) => c.onchange = () => { c.checked ? fr.sel.add(c.dataset.key) : fr.sel.delete(c.dataset.key); syncSel(); });
   $$("#frLists .fr-card").forEach((card) => {
     const key = card.dataset.list, isFav = key === "fav";
     const spec = isFav ? { kind: "favorites" } : { kind: "setlist", name: d.setlists[Number(key.slice(3))].name };
     const title = isFav ? tr("friends.fav_title") : spec.name;
-    const proc = () => card.querySelector(".frProc").checked;
-    const go = async (extra, btn) => {
-      btn.disabled = true;
-      try {
-        const r = await api("/api/friends/install", { friend: fr.page, list: spec, process: proc(), ...extra });
-        let m = r.queued ? tr("toast.downloading", { count: r.queued }) : "";
-        if (r.setlist) m += (m ? " · " : "") + tr("friends.setlist_queued", { name: r.setlist });
-        if (r.notFound.length) m += (m ? " · " : "") + tr("toast.not_found_online", { count: r.notFound.length });
-        if (r.failed) m += (m ? " · " : "") + tr("cloud.lookup_failed", { count: r.failed });
-        const jobs = r.queued || r.setlist;
-        toast((m || tr("friends.nothing_to_do")) + (jobs ? " · " + tr("friends.view_jobs") : ""), 6000, jobs ? () => show("jobs") : null);
-        if (jobs) { fr.watch = true; fr.watchBusy = true; }
-        pollJobs(true); lib.version = -1; loadCloud();
-      } catch (e) { toast(e.message, 4500); }
-      renderFriendPage();
-    };
+    $(".frSelAll", card).onchange = (e) => { $$(".frSel", card).forEach((c) => { e.target.checked ? fr.sel.add(c.dataset.key) : fr.sel.delete(c.dataset.key); }); syncSel(); };
     $$("[data-do]", card).forEach((b) => b.onclick = () => {
       const act = b.dataset.do;
-      if (act === "install") return go({}, b);
-      if (act === "favs") return go({ favourite: true }, b);
-      go({ setlist: title, favourite: false }, b);
+      if (act === "install") return go(spec, {}, b);
+      if (act === "favs") return go(spec, { favourite: true }, b);
+      go(spec, { setlist: title, favourite: false }, b);
     });
-    $$("[data-dl]", card).forEach((b) => b.onclick = () => go({ keys: [b.dataset.dl] }, b));
-    $$("[data-fav]", card).forEach((b) => b.onclick = () => go({ keys: [b.dataset.fav], favourite: true }, b));
-    $$("[data-sl]", card).forEach((b) => b.onclick = async () => {
-      let mine = [];
-      try { mine = (await api("/api/setlists")).setlists; } catch (e) { /* new setlist only */ }
-      const r = await ask({ title: tr("setlists.add_title", { count: 1 }), text: tr("setlists.add_text"),
-        select: [{ value: "", label: tr("setlists.new_option") }, ...mine.map((x) => ({ value: x.name, label: x.name }))], input: "", ok: tr("setlists.add") });
-      if (!r) return;
-      const typed = r.input?.trim(), name = typed || r.select;
-      if (!name) return toast(tr("setlists.need_name"));
-      go(mine.some((x) => x.name === name) ? { keys: [b.dataset.sl], addToSetlist: name } : { keys: [b.dataset.sl], setlist: name }, b);
-    });
+    $$("[data-dl]", card).forEach((b) => b.onclick = () => go(spec, { keys: [b.dataset.dl] }, b));
   });
+  $$("#frSelBar [data-sel]").forEach((b) => b.onclick = async () => {
+    const keys = [...fr.sel], act = b.dataset.sel, all = { kind: "all" };
+    if (act === "clear") { fr.sel = new Set(); return syncSel(); }
+    if (act === "dl") return go(all, { keys }, b, true);
+    if (act === "fav") return go(all, { keys, favourite: true }, b, true);
+    let mine = [];
+    try { mine = (await api("/api/setlists")).setlists; } catch (e) { /* new setlist only */ }
+    const r = await ask({ title: tr("setlists.add_title", { count: keys.length }), text: tr("setlists.add_text"),
+      select: [{ value: "", label: tr("setlists.new_option") }, ...mine.map((x) => ({ value: x.name, label: x.name }))], input: "", ok: tr("setlists.add") });
+    if (!r) return;
+    const typed = r.input?.trim(), name = typed || r.select;
+    if (!name) return toast(tr("setlists.need_name"));
+    go(all, mine.some((x) => x.name === name) ? { keys, addToSetlist: name } : { keys, setlist: name }, b, true);
+  });
+  syncSel();
 }
 
 /* ================================================================ share your stats (card image + social buttons) */
@@ -1574,9 +1607,10 @@ async function loadProfile(opts = {}) {
     try { d = await api(`/api/friends/stats?id=${encodeURIComponent(fid)}&${q}`); }
     catch (e) {
       const fp = (fr.view && fr.view.friends || []).find((x) => x.id === fid) || {};
-      body.innerHTML = `<h2>${esc(tr("profile.title"))}</h2><div class="fr-tools"><button id="pBack">${esc(tr("friends.back"))}</button></div>
+      body.innerHTML = `<h2>${esc(tr("profile.title"))}</h2><div class="fr-tools"><button id="pBack">${esc(tr("friends.back"))}</button><button id="pLists">${esc(tr("friends.view_lists"))}</button></div>
         <p class="hint">${esc(e.message === "not_shared" ? tr("friends.stats_not_shared", { name: fp.name || fp.username || "?" }) : e.message)}</p>`;
       $("#pBack").onclick = () => show("friends");
+      $("#pLists").onclick = () => { fr.openNext = fid; show("friends"); };
       return;
     }
     return renderProfile(body, d, null, null, opts);
@@ -1679,7 +1713,7 @@ function renderProfile(body, d, cs, fv, opts) {
   const rk = `<div class="p-rank"><div class="p-rank-n"><span>${esc(tr("profile.rank"))}</span><b>${nf(R.rank)}</b></div><div class="p-xp">
       <div class="p-xpbar" role="progressbar" aria-label="${esc(tr("profile.xp_aria", { next: nf(R.rank + 1) }))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(R.pct * 100)}"><i style="width:${(R.pct * 100).toFixed(1)}%"></i></div>
       <p>${esc(tr("profile.xp_line", { have: nf(R.xp - R.lo), need: nf(R.hi - R.lo), next: nf(R.rank + 1) }))} <small>${esc(tr("profile.xp_total", { xp: nf(R.xp) }))}</small></p></div></div>`;
-  const hero = `${ro ? `<div class="fr-tools"><button id="pBack">${esc(tr("friends.back"))}</button></div>` : ""}
+  const hero = `${ro ? `<div class="fr-tools"><button id="pBack">${esc(tr("friends.back"))}</button><button class="primary" id="pLists">${esc(tr("friends.view_lists"))}</button></div>` : ""}
     <header class="p-hero"><div class="p-id"><div class="ava"${avatar ? ` style="background-image:url('${esc(avatar)}')"` : ""}>${avatar ? "" : esc(ro || cs.signedIn ? (name || "?")[0].toUpperCase() : "♪")}</div>
       <div class="who"><b>${esc(name)}</b>${sub}<span>${esc(since)}</span>${sync}</div></div>
       ${actions ? `<div class="actions">${actions}</div>` : ""}${rk}</header>
@@ -1726,7 +1760,7 @@ function renderProfile(body, d, cs, fv, opts) {
   bindSongs("lMost", d.mostPlayed); bindSongs("lBest", d.best); bindSongs("lNeeds", d.needsPractice); bindSongs("lPb", d.personalBests); bindSongs("lRecent", d.recent);
   $("#pInst").onchange = (e) => { P.inst = e.target.value; reload(); };
   $("#pDiff").onchange = (e) => { P.diff = e.target.value; reload(); };
-  if (ro) { $("#pBack").onclick = () => show("friends"); return; }
+  if (ro) { $("#pBack").onclick = () => show("friends"); $("#pLists").onclick = () => { fr.openNext = fid; show("friends"); }; return; }
   $("#pShare").onclick = () => openShare(d, cs, { linked, filtered });
   if ($("#pUserBox")) bindUsernameBox($("#pUserBox"), () => loadProfile());
   if (cs.signedIn) {

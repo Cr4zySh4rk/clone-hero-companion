@@ -12,6 +12,7 @@ when YouTube starts asking "are you a bot".
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import random
@@ -37,6 +38,9 @@ REQUEST_SLEEP_S = 1.5            # yt-dlp's own pause between requests inside on
 REQUEST_SLEEP_FAST_S = 0.5       # ... and at the normal, fast pace (2.10.3: the pauses were ~16 s of an 87 s song)
 SLOW_FOR_S = 6 * 3600            # after any sign of YouTube limiting, stay at the careful pace this long
 SEARCH_RESULTS = 5
+INFO_REUSE_S = 600               # a lookup's stream list may be downloaded from for this long (URLs stay valid for hours)
+MEDIA_CHUNK = 10 << 20           # YouTube throttles big single-range reads; yt-dlp's own chunk for its https formats
+MEDIA_FRAGMENTS = 4              # parallel fragments (DASH/HLS only; googlevideo.com, not the pages that check for bots)
 MIN_P = 640                      # HD floor: below this a video only counts as an SD fallback (see SD_CHOICES)
 SD_CHOICES = (480, 360)          # the lowest resolution the "use the best SD version" setting can accept
 STRONG_SCORE = 12.0              # score_candidate() of a strong official match (max 15; see is_strong_official)
@@ -187,6 +191,26 @@ def classify_error(e: Exception, state: str | None = None, nformats: int = 0) ->
 
 
 # ------------------------------------------------------------------ rate gate
+class _KeepInfo:
+    """yt-dlp pre_process post-processor: remembers a full stream list for YouTube._fresh_info (no extra request)."""
+
+    def __init__(self, yt, video_id: str):
+        self.yt, self.video_id = yt, video_id
+
+    def set_downloader(self, downloader):      # the PostProcessor interface yt-dlp calls
+        pass
+
+    def run(self, info):
+        try:
+            if isinstance(info, dict) and list_state(info.get("formats") or []) == "full":
+                with self.yt._lock:
+                    self.yt._infos[self.video_id] = (time.time() + 3000, copy.deepcopy(info))
+                    self.yt._info_meta[self.video_id] = (time.time(), self.yt._info_key(CLIENT_FALLBACKS[0]))
+        except Exception as e:                  # never let caching break a download
+            log.debug("Not keeping the stream list of %s: %s", self.video_id, e)
+        return [], info
+
+
 class RateGate:
     """Paces YouTube metadata lookups like one human client: one at a time, a random gap between them, a soft
     hourly budget, and a global pause after a genuine limit (2, 5, 15, 30 min). Jobs wait for the pause and
@@ -346,6 +370,7 @@ class RateGate:
                 return          # requests already in flight when we paused: one strike per cool-down
             wait = self.BACKOFF[min(self.strikes, len(self.BACKOFF) - 1)]
             self.strikes += 1
+            reset_cookiejar()          # the visitor that got flagged is not worth keeping
             self.paused_until = max(self.paused_until, now + wait)
             ll = self.last_limit or {}
         self._save()
@@ -404,6 +429,85 @@ def download_slot(video_id: str | None = None):
             raise
     finally:
         DOWNLOADS.release()
+
+
+class _Phase:
+    """The two stages of a download. The extraction (the requests youtube.com sees) holds the GATE slot; the moment
+    the stream list is known, media() hands it back, so the next lookup can start, and takes a DOWNLOADS slot
+    for the byte transfer from googlevideo.com. A limit raised in either stage still counts as a strike.
+    gated=False: the stream list is already in hand (no youtube.com request), only the DOWNLOADS slot is used."""
+
+    def __init__(self, video_id: str | None, gated: bool = True):
+        self.video_id, self.gated = video_id, gated
+        self.gate = self.dl = False
+
+    def __enter__(self):
+        if self.gated:
+            GATE.acquire(self.video_id)
+            self.gate = True
+        return self
+
+    def media(self):
+        if self.dl:
+            return
+        if self.gate:
+            GATE.release()
+            self.gate = False
+        _cancel.acquire(DOWNLOADS)
+        self.dl = True
+
+    def __exit__(self, et, ev, tb):
+        if self.gate:
+            GATE.release(ev is None)
+        if self.dl:
+            DOWNLOADS.release()
+        self.gate = self.dl = False
+        if isinstance(ev, Exception) and not isinstance(ev, BotDetected) and is_bot_error(ev):
+            GATE.throttled(ev, self.video_id)
+            raise BotDetected(str(ev), self.video_id) from ev
+        return False
+
+
+def _media_opts(**extra) -> dict:
+    return dict(extra, http_chunk_size=MEDIA_CHUNK, concurrent_fragment_downloads=MEDIA_FRAGMENTS)
+
+
+def is_stale_url_error(e: BaseException | None) -> bool:
+    """A download that failed because the stream URLs no longer work (HTTP 403 / expired), not for another reason."""
+    for _i in range(6):
+        if e is None:
+            break
+        m = str(e).lower()
+        if not limit_signal(m) and ("http error 403" in m or "forbidden" in m or "expired" in m):
+            return True
+        e = e.__cause__ or e.__context__
+    return False
+
+
+# ------------------------------------------------------------------ one visitor per session
+_JAR = None
+_JAR_LOCK = threading.Lock()
+
+
+def shared_cookiejar():
+    """One in-memory cookie jar for every YoutubeDL of this session, so YSC / VISITOR_INFO1_LIVE persist the way
+    they do in a browser instead of each request being a brand-new anonymous visitor. Never written to disk;
+    http.cookiejar locks internally, so worker threads may share it. Dropped after a limit (see reset_cookiejar)."""
+    global _JAR
+    with _JAR_LOCK:
+        if _JAR is None:
+            try:
+                from yt_dlp.cookies import YoutubeDLCookieJar as Jar
+            except Exception:
+                from http.cookiejar import MozillaCookieJar as Jar
+            _JAR = Jar()
+        return _JAR
+
+
+def reset_cookiejar() -> None:
+    global _JAR
+    with _JAR_LOCK:
+        _JAR = None
 
 
 # ------------------------------------------------------------------ sign-in cookies
@@ -491,20 +595,34 @@ def make_ydl(opts: dict):
     surface mid-download as "ERROR: Failed to decrypt with DPAPI" and fail the job (2.8.2, Windows). Touching
     `cookiejar` here makes it happen now, where it falls back to no cookies."""
     from yt_dlp import YoutubeDL
+    signed_in = "cookiesfrombrowser" in opts or "cookiefile" in opts
     try:
         ydl = YoutubeDL(opts)
-        if "cookiesfrombrowser" in opts or "cookiefile" in opts:
+        if signed_in:
             try:
                 ydl.cookiejar                     # load the cookies now
             except Exception:
                 ydl.close()
                 raise
+        else:
+            _share_jar(ydl)
         return ydl
     except Exception as e:
-        if ("cookiesfrombrowser" in opts or "cookiefile" in opts) and is_cookie_error(e):
+        if signed_in and is_cookie_error(e):
             _note_cookie_failure(e)
-            return YoutubeDL({k: v for k, v in opts.items() if k not in ("cookiesfrombrowser", "cookiefile")})
+            ydl = YoutubeDL({k: v for k, v in opts.items() if k not in ("cookiesfrombrowser", "cookiefile")})
+            _share_jar(ydl)
+            return ydl
         raise
+
+
+def _share_jar(ydl) -> None:
+    """Hand the session's jar to a fresh YoutubeDL before its first request (its `cookiejar` is a lazy attribute).
+    Only without a configured sign-in: with one, yt-dlp keeps loading the user's own cookies as before."""
+    try:
+        ydl.cookiejar = shared_cookiejar()
+    except Exception:
+        log.debug("could not share the cookie jar", exc_info=True)
 
 
 def check_cookies() -> str | None:
@@ -917,6 +1035,7 @@ class YouTube:
         self.sd_min_p = sd_min_p      # 0: never use SD; else the lowest SD class accepted when no HD exists
         self._streams: dict[str, tuple[float, dict]] = {}
         self._infos: dict[str, tuple[float, dict]] = {}
+        self._info_meta: dict[str, tuple[float, tuple]] = {}   # video id -> (extracted at, (client, PO tokens on))
         self._searches: dict[str, tuple[float, list]] = {}
         self._lock = threading.Lock()
 
@@ -978,8 +1097,7 @@ class YouTube:
             hit = self._infos.get(video_id)
             if hit and hit[0] > time.time():
                 return hit[1]
-        from yt_dlp import YoutubeDL
-        info = None
+        info, started, used = None, time.time(), None
         for clients in CLIENT_FALLBACKS:
             try:
                 with GATE.slot(video_id), make_ydl(_ydl_opts(clients)) as ydl:
@@ -994,12 +1112,39 @@ class YouTube:
             if info is None or (bool(pick_format(cur.get("formats") or [], self.pref_p)),
                                 len(cur.get("formats") or [])) > (bool(pick_format(info.get("formats") or [], self.pref_p)),
                                                                   len(info.get("formats") or [])):
-                info = cur
+                info, used = cur, clients
             if pick_format(cur.get("formats") or [], self.pref_p):
                 break
         with self._lock:
             self._infos[video_id] = (time.time() + 3000, info)
+            self._info_meta[video_id] = (started, self._info_key(used))
         return info
+
+    @staticmethod
+    def _info_key(clients=None) -> tuple:
+        """What a stream list depends on besides the video: the player client and whether PO tokens were used."""
+        try:
+            from . import potserver
+            po = bool(potserver.extractor_args())
+        except Exception:
+            po = False
+        return (tuple(clients) if clients else None, po)
+
+    def _fresh_info(self, video_id: str, clients=None) -> dict | None:
+        """A private copy of the stream list from a lookup made < INFO_REUSE_S ago with the same client and PO-token
+        state, if it was a complete one: downloading from it needs no second extraction (no youtube.com request)."""
+        with self._lock:
+            hit, meta = self._infos.get(video_id), self._info_meta.get(video_id)
+        if not hit or not meta or time.time() - meta[0] > INFO_REUSE_S:
+            return None
+        if meta[1] != self._info_key(clients) or list_state(hit[1].get("formats") or []) != "full":
+            return None
+        return copy.deepcopy(hit[1])
+
+    def _drop_info(self, video_id: str) -> None:
+        with self._lock:
+            self._infos.pop(video_id, None)
+            self._info_meta.pop(video_id, None)
 
     def _no_hd(self, formats: list) -> Exception:
         st = list_state(formats)
@@ -1040,8 +1185,7 @@ class YouTube:
         fmt = pick_format(info.get("formats") or [], self.pref_p, max_p=max(self.pref_p, 1080))
         if not fmt:
             if list_state(info.get("formats") or []) != "full":
-                with self._lock:           # don't keep the cut-down answer cached
-                    self._infos.pop(video_id, None)
+                self._drop_info(video_id)  # don't keep the cut-down answer cached
             raise self._no_hd(info.get("formats") or [])
         hooks = [_cancel_hook]
         if progress:
@@ -1050,17 +1194,21 @@ class YouTube:
                     tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                     progress(d.get("downloaded_bytes", 0), tot)
             hooks.append(hook)
-        # Download with a fresh extraction (re-using cached format URLs gets HTTP 403).
         # Fallbacks stay within the HD rule; the result is checked again below.
-        selector = (f"{fmt['format_id']}/bestvideo[vcodec^=avc1][width>=1138][height<=1100]"
-                    f"/bestvideo[width>=1138][height<=1100]/bestvideo[height>={MIN_P}][height<=1100]")
-        opts = _ydl_opts(format=selector, outtmpl=dest_noext + ".%(ext)s",
-                         progress_hooks=hooks, overwrites=True, continuedl=False,
-                         concurrent_fragment_downloads=4)
+        spec = (f"{fmt['format_id']}/bestvideo[vcodec^=avc1][width>=1138][height<=1100]"
+                f"/bestvideo[width>=1138][height<=1100]/bestvideo[height>={MIN_P}][height<=1100]")
+        # The stream list from the lookup a moment ago is downloaded from as it is (no second extraction). If its
+        # URLs were refused (HTTP 403 / expired), one fresh extraction, as before.
+        cached = self._fresh_info(video_id, CLIENT_FALLBACKS[0])
         try:
-            with GATE.slot(video_id), download_slot(video_id), make_ydl(opts) as ydl:
-                done = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
-                path = ydl.prepare_filename(done)
+            try:
+                done, path = self._download_once(video_id, spec, dest_noext, hooks, cached)
+            except Exception as e:
+                if cached is None or not is_stale_url_error(e):
+                    raise
+                log.info("%s: the cached stream URLs were refused; extracting again once", video_id)
+                self._drop_info(video_id)
+                done, path = self._download_once(video_id, spec, dest_noext, hooks, None)
         except Exception as e:
             c = classify_error(e)
             if c is e:
@@ -1080,6 +1228,24 @@ class YouTube:
             fmt["res_class"] = got_res or fmt.get("res_class")
         return path, fmt
 
+    def _download_once(self, video_id: str, spec: str, dest_noext: str, hooks: list, cached: dict | None):
+        """One download of the format `spec`: from `cached` (a stream list in hand: only the DOWNLOADS slot), or
+        after a fresh extraction (GATE slot, released as soon as the formats are known, before any media bytes)."""
+        holder: dict = {}
+
+        def selector(ctx):
+            ph.media()
+            return holder["select"](ctx)
+        opts = _ydl_opts(**_media_opts(format=selector, outtmpl=dest_noext + ".%(ext)s", progress_hooks=hooks,
+                                       overwrites=True, continuedl=False))
+        with _Phase(video_id, gated=cached is None) as ph, make_ydl(opts) as ydl:
+            holder["select"] = ydl.build_format_selector(spec)
+            if cached is None:
+                done = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+            else:
+                done = ydl.process_ie_result(cached, download=True)
+            return done, ydl.prepare_filename(done)
+
     def fetch(self, video_id: str, dest_noext: str, with_audio: bool = False, progress=None,
               take_sd: bool = False) -> tuple[str, dict, str | None]:
         """One YouTube lookup, then the HD video stream (and the audio stream, for lining the
@@ -1089,83 +1255,107 @@ class YouTube:
         the stream list says it is a picture with audio (checked before anything is downloaded); BotDetected only when YouTube really
         limits us; a VideoProblem (age-restricted, unavailable, no video streams offered) with
         yt-dlp's own message otherwise. Exactly one extraction, whatever the answer."""
-        from yt_dlp import YoutubeDL
         pref, maxp = self.pref_p, max(self.pref_p, 1080)
-        state: dict = {"gate": True}
 
-        def selector(ctx):
-            fm = ctx.get("formats") or []
-            if state["gate"]:                 # the lookup is done: let the next one start
-                GATE.release()
-                state["gate"] = False
-                _cancel.acquire(DOWNLOADS)
-                state["dl"] = True
-            state["n"] = len(fm)
-            v = pick_format(fm, pref, max_p=maxp)
-            if not v:
-                st = list_state(fm)
-                state["why"] = "sd" if st == "full" else st
-                if st != "full":
-                    return
-                state["max_p"] = max_res(fm)
-                sd = pick_sd(fm, self.sd_min_p) if self.sd_min_p else None
-                if not sd:
-                    return
-                state["sd_p"] = sd["res_class"]
-                if take_sd:
-                    v = sd
-                    state["sd_taken"] = True
-                    state["why"] = None
-                else:
-                    return
-            state["max_p"] = state.get("max_p") or v["res_class"]
-            reason = still_reason(v)
-            if reason:                        # decided from the stream list: nothing is downloaded
-                state["why"], state["still"] = "still", reason
-                return
-            state["fmt"] = v
-            yield next(f for f in fm if f.get("format_id") == v["format_id"])
-            if with_audio:
-                auds = [f for f in fm if f.get("vcodec") in (None, "none")
-                        and f.get("acodec") not in (None, "none") and f.get("url")]
-                a = max(auds, key=lambda f: (f.get("ext") == "m4a", "m3u8" not in (f.get("protocol") or ""),
-                                             f.get("abr") or 0), default=None)
-                if a:
-                    yield a
+        def run(cached):
+            state: dict = {"gate": cached is None}
 
-        hooks = [_cancel_hook]
-        if progress:
-            def hook(d):
-                if d.get("status") == "downloading" and (d.get("info_dict") or {}).get("vcodec") not in (None, "none"):
-                    tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-                    progress(d.get("downloaded_bytes", 0), tot)
-            hooks.append(hook)
-        opts = _ydl_opts(CLIENT_FALLBACKS[0], format=selector, outtmpl=dest_noext + ".f%(format_id)s.%(ext)s",
-                         progress_hooks=hooks, overwrites=True, continuedl=False,
-                         concurrent_fragment_downloads=4)
-        GATE.acquire(video_id)
-        ok = True
+            def selector(ctx):
+                fm = ctx.get("formats") or []
+                if not state.get("dl"):           # the lookup is done: let the next one start, then take a media slot
+                    if state["gate"]:
+                        GATE.release()
+                        state["gate"] = False
+                    _cancel.acquire(DOWNLOADS)
+                    state["dl"] = True
+                state["n"] = len(fm)
+                v = pick_format(fm, pref, max_p=maxp)
+                if not v:
+                    st = list_state(fm)
+                    state["why"] = "sd" if st == "full" else st
+                    if st != "full":
+                        return
+                    state["max_p"] = max_res(fm)
+                    sd = pick_sd(fm, self.sd_min_p) if self.sd_min_p else None
+                    if not sd:
+                        return
+                    state["sd_p"] = sd["res_class"]
+                    if take_sd:
+                        v = sd
+                        state["sd_taken"] = True
+                        state["why"] = None
+                    else:
+                        return
+                state["max_p"] = state.get("max_p") or v["res_class"]
+                reason = still_reason(v)
+                if reason:                        # decided from the stream list: nothing is downloaded
+                    state["why"], state["still"] = "still", reason
+                    return
+                state["fmt"] = v
+                yield next(f for f in fm if f.get("format_id") == v["format_id"])
+                if with_audio:
+                    auds = [f for f in fm if f.get("vcodec") in (None, "none")
+                            and f.get("acodec") not in (None, "none") and f.get("url")]
+                    a = max(auds, key=lambda f: (f.get("ext") == "m4a", "m3u8" not in (f.get("protocol") or ""),
+                                                 f.get("abr") or 0), default=None)
+                    if a:
+                        yield a
+
+            hooks = [_cancel_hook]
+            if progress:
+                def hook(d):
+                    if d.get("status") == "downloading" and (d.get("info_dict") or {}).get("vcodec") not in (None, "none"):
+                        tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                        progress(d.get("downloaded_bytes", 0), tot)
+                hooks.append(hook)
+            opts = _ydl_opts(CLIENT_FALLBACKS[0], **_media_opts(
+                format=selector, outtmpl=dest_noext + ".f%(format_id)s.%(ext)s", progress_hooks=hooks,
+                overwrites=True, continuedl=False))
+            if cached is None:
+                GATE.acquire(video_id)
+            ok = True
+            try:
+                with make_ydl(opts) as ydl:
+                    if cached is None:
+                        # The stream list is kept (pre_process hook, before format selection) so a second pass over
+                        # the same video (the SD fallback, take_sd=True) downloads from it with no new extraction.
+                        add_pp = getattr(ydl, "add_post_processor", None)
+                        if add_pp:
+                            add_pp(_KeepInfo(self, video_id), when="pre_process")
+                        done = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+                    else:
+                        done = ydl.process_ie_result(cached, download=True)
+            except Exception as e:
+                ok = False
+                c = classify_error(e, state.get("why"), state.get("n", 0))
+                if isinstance(c, BotDetected):
+                    c.video_id = video_id
+                    GATE.throttled(c, video_id)
+                if isinstance(c, NoHDVideo):
+                    c.sd_p, c.max_p = state.get("sd_p", 0), state.get("max_p", 0)
+                if isinstance(c, StillImage):
+                    log.info("%s: %s, skipped without downloading", video_id, state.get("still"))
+                if c is e:
+                    raise
+                raise c from e
+            finally:
+                if state["gate"]:
+                    GATE.release(ok)
+                if state.get("dl"):
+                    DOWNLOADS.release()
+            return done, state
+
+        # A stream list from a lookup in the last few minutes (e.g. best_res) is downloaded from as it is: no
+        # extraction at all. If its URLs were refused (HTTP 403 / expired), one fresh extraction, as before.
+        cached = self._fresh_info(video_id, CLIENT_FALLBACKS[0])
         try:
-            with make_ydl(opts) as ydl:
-                done = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
+            done, state = run(cached)
         except Exception as e:
-            ok = False
-            c = classify_error(e, state.get("why"), state.get("n", 0))
-            if isinstance(c, BotDetected):
-                c.video_id = video_id
-                GATE.throttled(c, video_id)
-            if isinstance(c, NoHDVideo):
-                c.sd_p, c.max_p = state.get("sd_p", 0), state.get("max_p", 0)
-            if isinstance(c, StillImage):
-                log.info("%s: %s, skipped without downloading", video_id, state.get("still"))
-            if c is e:
+            if cached is None or not is_stale_url_error(e):
                 raise
-            raise c from e
-        finally:
-            if state["gate"]:
-                GATE.release(ok)
-            if state.get("dl"):
-                DOWNLOADS.release()
+            log.info("%s: the cached stream URLs were refused; extracting again once", video_id)
+            self._drop_info(video_id)
+            done, state = run(None)
         vpath = apath = None
         got = state.get("fmt") or {}
         for d in done.get("requested_downloads") or []:
@@ -1195,13 +1385,18 @@ class YouTube:
         return vpath, fmt, apath
 
     def download_audio(self, video_id: str, dest_noext: str) -> str:
-        from yt_dlp import YoutubeDL
         last = None
-        for fmt in ("bestaudio[ext=m4a]/bestaudio", "bestaudio[acodec=opus]/bestaudio", "worstaudio"):
+        for spec in ("bestaudio[ext=m4a]/bestaudio", "bestaudio[acodec=opus]/bestaudio", "worstaudio"):
+            holder: dict = {}
+
+            def selector(ctx):
+                ph.media()                  # formats known: the GATE slot goes back, the media transfer is ungated
+                return holder["select"](ctx)
             try:
-                opts = _ydl_opts(format=fmt, outtmpl=dest_noext + ".%(ext)s", overwrites=True,
-                                 progress_hooks=[_cancel_hook])
-                with GATE.slot(video_id), download_slot(video_id), make_ydl(opts) as ydl:
+                opts = _ydl_opts(**_media_opts(format=selector, outtmpl=dest_noext + ".%(ext)s", overwrites=True,
+                                               progress_hooks=[_cancel_hook]))
+                with _Phase(video_id) as ph, make_ydl(opts) as ydl:
+                    holder["select"] = ydl.build_format_selector(spec)
                     info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=True)
                     return ydl.prepare_filename(info)
             except BotDetected:

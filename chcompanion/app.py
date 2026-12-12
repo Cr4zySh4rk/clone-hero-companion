@@ -62,6 +62,7 @@ class Companion:
         self.cloudsync = CloudSync(self.cloud, store, self.libmgr, self.playlog)
         self.friends = Friends(self.cloud, self.cloudsync, self.libmgr)
         self.unplayable: list[str] = []
+        self._fsl_submitted: set[str] = set()
         self.pending_setlists: dict[str, dict] = {}     # friend-setlist installs waiting for their download jobs
         self._psl_lock = threading.Lock()
         self._stop = threading.Event()
@@ -623,34 +624,55 @@ class Companion:
         return (song_id(self.song) == job.song_id and self.clock.status in ("playing", "paused"))
 
     # ---- a friend's setlist: install what is missing, then write the .setlist from the local copies
-    def queue_friend_setlist(self, name: str, rows: list[dict], jobs: list[Job], append: bool = False):
-        """Submit the download jobs, then (once they have all finished) a 'setlist' job that writes the Clone
-        Hero .setlist from the charts now in the library. With no downloads the setlist job goes straight in."""
-        if not jobs:
-            self.submit_setlist_job(name, rows, append)
-            return
+    def register_friend_setlist(self, name: str, rows: list[dict], jobs: list[Job], append: bool = False):
+        """Wait for these download jobs, then queue the 'setlist' job that writes the Clone Hero .setlist. A job
+        may feed several setlists (options["fsl"] is a token or a list of tokens). Register BEFORE submitting the
+        jobs; jobs that already finished are not waited for, and with nothing left to wait for the setlist is
+        queued at once."""
         token = uuid.uuid4().hex
         with self._psl_lock:
-            self.pending_setlists[token] = {"name": name, "rows": rows, "append": append, "jobs": {j.id for j in jobs}}
+            waiting = {j.id for j in jobs if j.status not in ("done", "failed", "cancelled")}
+            if waiting:
+                self.pending_setlists[token] = {"name": name, "rows": rows, "append": append, "jobs": waiting}
+                for j in jobs:
+                    if j.id in waiting:
+                        cur = j.options.get("fsl")
+                        toks = [cur] if isinstance(cur, str) else list(cur or [])
+                        j.options["fsl"] = toks + [token]
+                return
+        self.submit_setlist_job(name, rows, append)
+
+    def submit_friend_jobs(self, jobs: list[Job]):
+        """Submit each job once, however many setlists wait for it."""
         for j in jobs:
-            j.options["fsl"] = token
-            self.jobs.submit(j)
+            if j.id not in self._fsl_submitted:
+                self._fsl_submitted.add(j.id)
+                self.jobs.submit(j)
+
+    def queue_friend_setlist(self, name: str, rows: list[dict], jobs: list[Job], append: bool = False):
+        """Register the setlist, then submit its download jobs (those not already submitted)."""
+        self.register_friend_setlist(name, rows, jobs, append)
+        self.submit_friend_jobs(jobs)
 
     def submit_setlist_job(self, name: str, rows: list[dict], append: bool = False):
         self.jobs.submit(Job("setlist", _("job.setlist_title", name=name), options={"name": name, "rows": rows, "append": append},
                              priority=PRIO_USER))
 
     def _friend_job_finished(self, job: Job):
-        tok = job.options.get("fsl")
+        cur = job.options.get("fsl")
+        toks = [cur] if isinstance(cur, str) else list(cur or [])
+        ready = []
         with self._psl_lock:
-            p = self.pending_setlists.get(tok)
-            if not p:
-                return
-            p["jobs"].discard(job.id)
-            if p["jobs"]:
-                return
-            self.pending_setlists.pop(tok, None)
-        self.submit_setlist_job(p["name"], p["rows"], p.get("append", False))
+            for tok in toks:
+                p = self.pending_setlists.get(tok)
+                if not p:
+                    continue
+                p["jobs"].discard(job.id)
+                if not p["jobs"]:
+                    self.pending_setlists.pop(tok, None)
+                    ready.append(p)
+        for p in ready:
+            self.submit_setlist_job(p["name"], p["rows"], p.get("append", False))
 
     def _run_setlist(self, job: Job, progress) -> str:
         from . import setlists as sl

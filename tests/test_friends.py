@@ -355,6 +355,8 @@ class InstallTests(Harness):
         c = types.SimpleNamespace(libmgr=self.lm, jobs=FakeJobs(), friends=self.fr, data_dir=self.data, queued=[],
                                   cloud=self.cloud)
         c.queue_friend_setlist = lambda name, rows, jobs, append=False: c.queued.append((name, rows, jobs, append))
+        c.register_friend_setlist = c.queue_friend_setlist
+        c.submit_friend_jobs = lambda jobs: [c.jobs.submit(j) for j in jobs]
         return c
 
     def shared(self, fav=(), lists=None):
@@ -486,6 +488,48 @@ class InstallTests(Harness):
             api._install_friend(self.companion(), {"friend": BOB, "list": {"kind": "setlist", "name": "Night"}, "setlist": "x"})
         self.assertEqual(cm.exception.status, 404)
 
+    def test_all_is_the_deduplicated_union_and_honours_keys(self):
+        self.shared(fav=[self.ROCK], lists={"A": [self.ROCK, self.OTHER], "B": [self.OTHER, self.HERE]})
+        c = self.companion()
+        with mock.patch("chcompanion.cloud.resolve_favourite", side_effect=self.item) as res:
+            out = api._install_friend(c, {"friend": BOB, "list": {"kind": "all"}})
+            self.assertEqual((out["queued"], out["alreadyHave"], res.call_count), (2, 1, 2))
+            out = api._install_friend(self.companion(), {"friend": BOB, "list": {"kind": "all"}, "keys": ["o", "h"],
+                                                         "setlist": "Mix"})
+        self.assertEqual((out["queued"], out["alreadyHave"], out["setlist"], out["setlists"]), (1, 1, "Mix", ["Mix"]))
+
+    def test_setlists_download_a_shared_chart_once_and_write_both_after(self):
+        self.shared(lists={"A": [self.ROCK, self.OTHER], "B": [self.OTHER, self.HERE]})
+        setlists.save(self.data, "A", [])                           # taken: the recreated one gets a free name
+        c = self.companion()
+        with mock.patch("chcompanion.cloud.resolve_favourite", side_effect=self.item) as res:
+            out = api._install_friend(c, {"friend": BOB, "list": {"kind": "setlists"}})
+        self.assertEqual(res.call_count, 2)                         # Rockstar and Photograph, once each
+        self.assertEqual((out["queued"], out["alreadyHave"], out["setlist"], out["setlists"]), (2, 1, "A (from Bob)", ["A (from Bob)", "B"]))
+        self.assertEqual(len(c.jobs.submitted), 2)
+        by = {n: (rows, jobs) for n, rows, jobs, _a in c.queued}
+        self.assertEqual(len(by["A (from Bob)"][1]), 2)
+        self.assertEqual(len(by["B"][1]), 1)
+        self.assertIs(by["B"][1][0], next(j for j in by["A (from Bob)"][1] if j.item["name"] == "Photograph"))
+        self.assertEqual(self.favs(), [])
+
+    def test_setlists_with_equal_names_get_distinct_local_names(self):
+        self.shared(lists={"Night": [self.HERE], "night": [self.HERE]})
+        out = api._install_friend(self.companion(), {"friend": BOB, "list": {"kind": "setlists"}, "install": False})
+        self.assertEqual(len(set(n.lower() for n in out["setlists"])), 2)
+
+    def test_everything_marks_favourites_only_and_writes_setlists(self):
+        self.shared(fav=[self.ROCK, self.HERE], lists={"A": [self.ROCK, self.OTHER]})
+        c = self.companion()
+        with mock.patch("chcompanion.cloud.resolve_favourite", side_effect=self.item) as res:
+            out = api._install_friend(c, {"friend": BOB, "list": {"kind": "everything"}})
+        self.assertEqual(res.call_count, 2)
+        self.assertEqual((out["queued"], out["alreadyHave"], out["setlists"]), (2, 1, ["A"]))
+        marks = {j.item["name"]: j.options["mark_fav"] for j in c.queued[0][2]}
+        self.assertEqual(marks, {"Rockstar": True, "Photograph": False})
+        self.assertEqual(self.favs(), ["Someone"])
+        self.assertEqual(len(c.queued[0][2]), 2)
+
 
 class CompanionSetlistTests(unittest.TestCase):
     """The real Companion: download jobs finish, then the 'setlist' job writes a Clone Hero .setlist from local charts."""
@@ -554,6 +598,38 @@ class CompanionSetlistTests(unittest.TestCase):
             c = self.make(td)
             c.queue_friend_setlist("Solo", [song("1", "Queen", "A", "Harmonix")], [])
             self.assertEqual([j.kind for j in c.submitted], ["setlist"])
+
+    def test_one_job_releases_every_setlist_waiting_for_it(self):
+        with isolated() as td:
+            c = self.make(td)
+            shared, only_b = Job("download", "s", options={}), Job("download", "b", options={})
+            ra, rb = [song("1", "Queen", "A", "Harmonix")], [song("2", "Muse", "B", "Someone")]
+            c.register_friend_setlist("A", ra, [shared])
+            c.register_friend_setlist("B", rb, [shared, only_b])
+            self.assertEqual(shared.options["fsl"].__class__, list)
+            c.submit_friend_jobs([shared, only_b, shared])             # each job goes in once
+            self.assertEqual([j.kind for j in c.submitted], ["download", "download"])
+            shared.status = "done"
+            c._job_changed(shared)
+            self.assertEqual([j.options["name"] for j in c.submitted if j.kind == "setlist"], ["A"])
+            only_b.status = "failed"
+            c._job_changed(only_b)
+            self.assertEqual([j.options["name"] for j in c.submitted if j.kind == "setlist"], ["A", "B"])
+            c._job_changed(shared)
+            self.assertEqual(len([j for j in c.submitted if j.kind == "setlist"]), 2)
+            self.assertEqual(c.pending_setlists, {})
+
+    def test_job_that_finished_before_registration_does_not_block_the_setlist(self):
+        with isolated() as td:
+            c = self.make(td)
+            done = Job("download", "d", options={}, status="done")
+            c.register_friend_setlist("Late", [song("1", "Queen", "A", "Harmonix")], [done])
+            self.assertEqual([j.kind for j in c.submitted], ["setlist"])
+            old = Job("download", "o", options={"fsl": "tok"})         # a plain string token still works
+            c.pending_setlists["tok"] = {"name": "Old", "rows": [], "append": False, "jobs": {old.id}}
+            old.status = "done"
+            c._job_changed(old)
+            self.assertEqual(c.submitted[-1].options["name"], "Old")
 
 
 class SetlistSyncTests(Harness):
