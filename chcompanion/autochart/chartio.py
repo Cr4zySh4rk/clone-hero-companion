@@ -147,9 +147,19 @@ def read_chart(path) -> Chart:
             raise FileNotFoundError(f"no notes.mid or notes.chart in {path}")
     ini = read_song_ini(path.parent)
     data = path.read_bytes()
-    if data[:4] == b"MThd":
-        return read_mid(data, ini)
-    return read_dot_chart(decode_text(data)[0], ini)
+    chart = read_mid(data, ini) if data[:4] == b"MThd" else read_dot_chart(decode_text(data)[0], ini)
+    return sanitize_timesigs(chart)
+
+
+def sanitize_timesigs(chart: "Chart") -> "Chart":
+    """Drop corrupt time signatures (seen in a few official rips: numerator 0 or 120, denominators like 2**93),
+    which otherwise break bar arithmetic; keep a 4/4 at tick 0 if nothing valid is left there."""
+    ok = [(t, n, d) for t, n, d in chart.timesigs
+          if t >= 0 and 1 <= n <= 64 and d in (1, 2, 4, 8, 16, 32, 64)]
+    if not ok or ok[0][0] != 0:
+        ok.insert(0, (0, 4, 4))
+    chart.timesigs = ok
+    return chart
 
 
 # ---------------------------------------------------------------- MIDI reading

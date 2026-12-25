@@ -219,3 +219,14 @@ class RealChartTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_corrupt_time_signatures_are_dropped():
+    from chcompanion.autochart import chartio
+    c = chartio.Chart(resolution=480)
+    c.timesigs = [(0, 4, 4), (7292, 120, 37778931862957161709568), (90347, 0, 2 ** 90), (9600, 3, 4)]
+    chartio.sanitize_timesigs(c)
+    assert c.timesigs == [(0, 4, 4), (9600, 3, 4)]
+    c.timesigs = [(500, 0, 4)]
+    chartio.sanitize_timesigs(c)
+    assert c.timesigs == [(0, 4, 4)]
