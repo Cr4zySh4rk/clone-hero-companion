@@ -118,7 +118,7 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
     "guitar" or "other": path(s) or array}; instruments without a stem are separated from ``audio``
     (or from the sum of the stems). "other" is taken as the guitar only when there is no "guitar"; any
     further stems ("vocals", "piano") are not charted. progress(fraction, message). The result's ``rhythm`` attribute
-    holds {difficulty: notes} of a second guitar when ``split_guitar`` is set.
+    holds {difficulty: notes} of a second guitar when ``split_guitar`` is set (the same notes as the lead).
     """
     if style not in STYLES:
         raise ValueError(f"style must be one of {STYLES}")
@@ -169,18 +169,18 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
             chart = Chart(CHART_RESOLUTION, tempos, [(0, grid.beats_per_bar, 4)])
         chart.rhythm = {}
 
-        expert, rhythm = {}, None
+        expert, second = {}, None
         for i, inst in enumerate(instruments):
             step(0.78 + 0.16 * i / max(len(instruments), 1), f"Charting {inst}")
             if inst == "drums":
                 expert[inst] = drums.transcribe(given[inst], grid, style)
-            elif inst == "guitar" and split_guitar:
-                from . import guitarsplit
-                both = guitarsplit.parts(given[inst], grid, style)
-                expert[inst], rhythm = both["lead"], both["rhythm"]
             else:
                 shaping = {"shape_beta": density.SEPARATED_BETA[inst]} if inst in missing else None
                 expert[inst] = pitched.transcribe(inst, given[inst], grid, style, params=shaping)
+                if inst == "guitar" and split_guitar:
+                    # both guitars are in the one stem, and neither a heuristic split nor a fine-tuned rhythm
+                    # model beat writing the transcription for both (GENERATOR_NOTES.md, "Rhythm guitar")
+                    second = list(expert[inst])
 
         step(0.95, "Making easier difficulties")
         lower = [d for d in DIFFICULTIES[:3] if d in difficulties]
@@ -209,8 +209,8 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
             sp = grammar.clean_star_power(sp, notes)
             if sp:
                 chart.star_power[inst] = sp
-        if rhythm:
-            chart.rhythm = all_levels(_retime(rhythm, chart.resolution), "guitar")
+        if second:
+            chart.rhythm = all_levels(_retime(second, chart.resolution), "guitar")
 
         if sections and timeline is None:
             bar = 4 * chart.resolution

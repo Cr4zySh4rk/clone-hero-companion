@@ -4,7 +4,8 @@
 
 audio -> (Demucs stems, separate.py) -> beats.py (tempo map, downbeats) -> drums.py / pitched.py
 (Expert notes) -> reduce.py (Hard/Medium/Easy) -> chartio.py (.chart). `generate.py` is the entry point;
-`guitarsplit.py` is the optional lead/rhythm mode.
+With the optional lead + rhythm mode both guitar parts get the same
+notes (see "Rhythm guitar"; `guitarsplit.py` is the old heuristic, kept only as a baseline).
 
 | part | model (models/) | numpy around it |
 |---|---|---|
@@ -24,7 +25,7 @@ Only Harmonix and Neversoft charts are used. Community charts are never read for
 * **held**: the other 20% of the library.
 * **dev** (external, 20 + 20): iteration and threshold tuning.
 * **final** (external, 20 + 20): evaluated once, at the end.
-* **rhythm** (external, Neversoft with PART RHYTHM): evaluation of the lead/rhythm split only.
+* **rhythm** (external, Neversoft with PART RHYTHM): the lead/rhythm work, split by song (see "Rhythm guitar").
 
 ## Commands
 
@@ -437,3 +438,91 @@ HOPO agreement equals the natural rule's on every part.
 Notes: bass was spikier than official on dev (CoV +.042 after shaping) but flatter on final (-.028), so
 the bass setting may not carry over; final was not run unshaped. Separation costs little on drums, about
 .04-.06 onset F on bass and .07-.08 on guitar (Easy/Medium guitar included).
+
+## Rhythm guitar
+
+Goal: a real PART RHYTHM for the lead + rhythm mode. Outcome: **no model is shipped.** With
+`split_guitar=True`, `generate()` now writes the guitar transcription for both parts (before: the
+heuristic split). The lead is the same notes as with the option off. Script: `train_rhythm.py`.
+
+### Data
+
+* 38 folders in `external/rhythm`; 36 used. Jealous Guy (the only Harmonix one) has no PART RHYTHM, King
+  Nothing is also a dev song. All 36 are Neversoft, one game, one band (Metallica).
+* `guitar.opus` holds **both** guitars, in stereo; `bass.opus` is the bass (note onsets agree with PART
+  BASS). There is no separate rhythm-guitar stem. Separated: Demucs "other".
+* Split (seed 7): 19 train, 5 val, 12 test. Models and thresholds were chosen with 4-fold
+  cross-validation (CV) on train + val.
+* Official lead and rhythm are mostly the same: on train + val 90% of onsets coincide, 87% of those have
+  the same frets, and 25% of songs are identical. Rhythm has more chords (.29 vs .24) and green
+  (.40 vs .34), about the same notes per second and sustains.
+* 64 other official charts with a rhythm part (no stems; test, dev and final titles removed). Without
+  those whose "rhythm" is the bass: rhythm minus lead chord rate +.11 (Neversoft, 39 songs) and +.23
+  (Harmonix, 11); notes per second .86 and .98 of the lead.
+
+### Method
+
+The shipped `guitar.onnx` was rebuilt in torch (same output to 1e-6), a zero-initialised stereo branch
+added (per band: how much is off-centre, and which side), and the whole net fine-tuned on PART RHYTHM,
+true and separated stems mixed. Frets: the shipped pitch analysis and fret network. Onset, chord and
+sustain thresholds were set per candidate on out-of-fold output.
+
+### Iterations (CV on 24 songs, scored against PART RHYTHM; T true stems, S separated)
+
+| # | candidate | onset F T / S | lane T / S | within one T / S | chord rate T / S (official .261) |
+|---|---|---|---|---|---|
+| 0 | guitar transcription, shipped thresholds | .882 / .855 | .390 / .354 | .812 / .781 | .165 / .174 |
+| 1 | the same with rhythm thresholds (.45 / .40 / .60) | .882 / .862 | .385 / .342 | .814 / .790 | .232 / .276 |
+| 2 | fine-tuned on rhythm, with stereo input | .880 / .870 | .390 / .355 | .817 / .797 | .242 / .284 |
+| 3 | fine-tuned on rhythm, without it | .881 / .871 | .389 / .353 | .815 / .796 | .241 / .286 |
+| 4 | control: the same fine-tune on **lead** | .886 / .872 | .389 / .353 | .815 / .794 | .242 / .289 |
+
+Also tried on the 5 val songs: last layers only, a tenth of the step size, 1500 steps (validation loss
+rises after about 200-400). None stood out. Not tried: longer context, fine-tuning the fret network,
+rhythm-specific fret and chord-shape weights.
+
+The control is the finding: a net that never saw a rhythm chart does as well on rhythm as the rhythm
+nets. What fine-tuning gains is adaptation to these songs' separated stems, not knowledge of the rhythm
+part. The stereo input adds nothing.
+
+### Test third (12 songs, looked at once, beats from the mix)
+
+Rule fixed beforehand: ship only if the rhythm model beats (a) on separated-stem onset F by .01, is no
+more than .005 worse on any of onset F, lane and within one, on either kind of stem, and also beats (c).
+
+| part, stems | candidate | onset F | lane | within one | chord rate (official) | NPS ratio |
+|---|---|---|---|---|---|---|
+| rhythm true | a: transcription for both | .852 | .352 | .802 | .191 (.304) | 1.04 |
+| | b: old heuristic split | .838 | .324 | .821 | .357 | 0.98 |
+| | c: (a) with rhythm thresholds | .852 | .343 | .803 | .258 | 1.09 |
+| | d: rhythm model | .851 | .342 | .807 | .281 | 0.99 |
+| | e: control, fine-tuned on lead | .852 | .339 | .802 | .280 | 1.03 |
+| rhythm separated | a | .838 | .326 | .789 | .193 (.304) | 1.02 |
+| | b | .854 | .298 | .812 | .461 | 0.97 |
+| | c | .843 | .312 | .793 | .295 | 1.09 |
+| | d | .850 | .321 | .799 | .336 | 1.00 |
+| | e | .849 | .316 | .794 | .347 | 1.03 |
+| lead true | a (also used by c, d, e) | .913 | .386 | .834 | .191 (.243) | 0.95 |
+| | b | .766 | .310 | .753 | .027 | 0.69 |
+| lead separated | a (also used by c, d, e) | .868 | .340 | .800 | .193 (.243) | 0.93 |
+| | b | .665 | .281 | .731 | .020 | 0.57 |
+
+Rhythm onset F minus (a), 95% bootstrap interval over songs, separated: b +.000..+.036, c -.001..+.011,
+d +.003..+.022 (better on 7 of 12), e +.005..+.019 (better on 11 of 12). On true stems d is
+-.010..+.008.
+
+Decision: the model (d) fails the rule. Lane is .010 worse than (a) on true stems, it gains nothing there,
+and the lead-trained control does as well. The old split has the best rhythm onset F on separated stems
+and more notes within one fret, but writes 31-43% fewer lead notes than officials (lead onset F .77 / .67 against .91 / .87), so it is
+out.
+The fine-tuned net is under 1 MB; the size limit played no part.
+
+### What would be worth doing next
+
+* Separate guitar onsets may gain from fine-tuning on separated stems (CV lead onset F, control: .866 ->
+  .883; true .921 -> .923), but this was measured on one band from one game and needs a test on other
+  music before the guitar net is changed.
+* Rhythm thresholds alone (c) bring the chord rate close to the official one without a model, at a
+  slightly worse lane accuracy. Not shipped: the rule asked for a model that beats (a).
+* A real rhythm model needs more songs with stems where the parts differ, from more than one band, and
+  Harmonix ones.

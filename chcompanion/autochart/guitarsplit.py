@@ -1,4 +1,5 @@
-"""Lead / rhythm guitar from one guitar stem (optional mode).
+"""Lead / rhythm guitar from one guitar stem. Not used by the app: kept as the baseline that
+scripts/autochart/eval_split.py and train_rhythm.py measure.
 
 Two cues, both heuristic (no official data with PART RHYTHM was available for training):
 
