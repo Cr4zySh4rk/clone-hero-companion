@@ -1,20 +1,33 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="Clone Hero Companion" Manufacturer="Cr4zySh4rk"
-           Version="$(AppVersion)" UpgradeCode="9A693893-86D8-47A2-83EC-56DC975983D5"
+  <!-- Beta=yes (scripts/build_windows_msi.ps1) builds a separate product that installs next to the stable one.
+       Every build of a beta has the same version until it changes, so it may reinstall over itself. -->
+  <?if $(Beta) = "yes" ?>
+    <?define AppName = "Clone Hero Companion Beta" ?>
+    <?define AppId = "CloneHeroCompanionBeta" ?>
+    <?define UpgradeGuid = "4F0B7C52-1E9D-4B8E-9C47-2A6D5E31B7F4" ?>
+    <?define SameVersion = "yes" ?>
+  <?else?>
+    <?define AppName = "Clone Hero Companion" ?>
+    <?define AppId = "CloneHeroCompanion" ?>
+    <?define UpgradeGuid = "9A693893-86D8-47A2-83EC-56DC975983D5" ?>
+    <?define SameVersion = "no" ?>
+  <?endif?>
+  <Package Name="$(AppName)" Manufacturer="Cr4zySh4rk"
+           Version="$(AppVersion)" UpgradeCode="$(UpgradeGuid)"
            Scope="perMachine" InstallerVersion="500">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Clone Hero Companion is already installed."
-                  Schedule="afterInstallInitialize" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of $(AppName) is already installed."
+                  Schedule="afterInstallInitialize" AllowSameVersionUpgrades="$(SameVersion)" />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="AppIcon" SourceFile="build\icon\icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/Cr4zySh4rk/clone-hero-companion" />
     <Property Id="INSTALLFOLDER" Secure="yes">
-      <RegistrySearch Id="PreviousLocation" Root="HKLM" Key="Software\Cr4zySh4rk\CloneHeroCompanion"
+      <RegistrySearch Id="PreviousLocation" Root="HKLM" Key="Software\Cr4zySh4rk\$(AppId)"
                       Name="InstallDir" Type="raw" Bitness="always64" />
     </Property>
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="Clone Hero Companion" />
+      <Directory Id="INSTALLFOLDER" Name="$(AppName)" />
     </StandardDirectory>
     <!-- Shortcut choices. DESKTOPSHORTCUT / STARTMENUSHORTCUT are public: "1" creates the
          shortcut, "0" (or an unchecked box) does not. When unspecified they default to the
@@ -22,11 +35,11 @@
     <Property Id="DESKTOPSHORTCUT" Secure="yes" />
     <Property Id="STARTMENUSHORTCUT" Secure="yes" />
     <Property Id="PREVDESKTOPSHORTCUT" Secure="yes" Value="1">
-      <RegistrySearch Id="PrevDesktopChoice" Root="HKLM" Key="Software\Cr4zySh4rk\CloneHeroCompanion"
+      <RegistrySearch Id="PrevDesktopChoice" Root="HKLM" Key="Software\Cr4zySh4rk\$(AppId)"
                       Name="DesktopShortcutChoice" Type="raw" Bitness="always64" />
     </Property>
     <Property Id="PREVSTARTMENUSHORTCUT" Secure="yes" Value="1">
-      <RegistrySearch Id="PrevStartMenuChoice" Root="HKLM" Key="Software\Cr4zySh4rk\CloneHeroCompanion"
+      <RegistrySearch Id="PrevStartMenuChoice" Root="HKLM" Key="Software\Cr4zySh4rk\$(AppId)"
                       Name="StartMenuShortcutChoice" Type="raw" Bitness="always64" />
     </Property>
     <!-- Wizard sequences apply the default before the dialog is shown. The execute sequence only
@@ -51,22 +64,22 @@
 
     <ComponentGroup Id="AppRegistryGroup" Directory="INSTALLFOLDER">
       <Component Id="AppRegistry" Guid="*">
-        <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\CloneHeroCompanion"
+        <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\$(AppId)"
                        Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
-        <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\CloneHeroCompanion"
+        <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\$(AppId)"
                        Name="DesktopShortcutChoice" Type="string" Value="[StoredDesktopShortcut]" />
-        <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\CloneHeroCompanion"
+        <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\$(AppId)"
                        Name="StartMenuShortcutChoice" Type="string" Value="[StoredStartMenuShortcut]" />
       </Component>
     </ComponentGroup>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="Clone Hero Companion">
+      <Directory Id="ApplicationProgramsFolder" Name="$(AppName)">
         <Component Id="StartMenuShortcut" Guid="*" Condition="STARTMENUSHORTCUT = &quot;1&quot;">
-          <Shortcut Id="AppShortcut" Name="Clone Hero Companion" Target="[INSTALLFOLDER]CloneHeroCompanion.exe"
+          <Shortcut Id="AppShortcut" Name="$(AppName)" Target="[INSTALLFOLDER]$(AppId).exe"
                     WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
           <RemoveFolder Id="RemoveStartMenuFolder" On="uninstall" />
-          <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\CloneHeroCompanion"
+          <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\$(AppId)"
                          Name="StartMenuShortcut" Type="string" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
@@ -74,14 +87,14 @@
     <!-- Per-machine package: DesktopFolder resolves to the all-users desktop. -->
     <StandardDirectory Id="DesktopFolder">
       <Component Id="DesktopShortcut" Guid="*" Condition="DESKTOPSHORTCUT = &quot;1&quot;">
-        <Shortcut Id="AppDesktopShortcut" Name="Clone Hero Companion" Target="[INSTALLFOLDER]CloneHeroCompanion.exe"
+        <Shortcut Id="AppDesktopShortcut" Name="$(AppName)" Target="[INSTALLFOLDER]$(AppId).exe"
                   WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
-        <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\CloneHeroCompanion"
+        <RegistryValue Root="HKLM" Key="Software\Cr4zySh4rk\$(AppId)"
                        Name="DesktopShortcut" Type="string" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
 
-    <Feature Id="Main" Title="Clone Hero Companion" Level="1">
+    <Feature Id="Main" Title="$(AppName)" Level="1">
       <Files Include="!(bindpath.Payload)\**" Directory="INSTALLFOLDER" />
       <ComponentGroupRef Id="AppRegistryGroup" />
       <ComponentRef Id="StartMenuShortcut" />
@@ -95,7 +108,7 @@
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="300" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Shortcuts" />
-        <Control Id="Description" Type="Text" X="25" Y="23" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose where Clone Hero Companion can be launched from." />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose where $(AppName) can be launched from." />
         <Control Id="DesktopCheck" Type="CheckBox" X="25" Y="65" Width="320" Height="18" Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="Create a desktop shortcut" />
         <Control Id="StartMenuCheck" Type="CheckBox" X="25" Y="90" Width="320" Height="18" Property="STARTMENUSHORTCUT" CheckBoxValue="1" Text="Add to the Start menu" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">

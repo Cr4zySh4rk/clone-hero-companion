@@ -1,5 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$Installer,
-      [Parameter(Mandatory=$true)][string]$PreviousInstaller)
+      [Parameter(Mandatory=$true)][string]$PreviousInstaller,
+      [string]$AppName = 'Clone Hero Companion',     # the beta passes its own names
+      [string]$AppId = 'CloneHeroCompanion')
 $ErrorActionPreference = 'Stop'
 $installDir = Join-Path $env:RUNNER_TEMP 'Companion install test'
 $dataDir = Join-Path $env:RUNNER_TEMP 'Clone Hero test data'
@@ -9,9 +11,9 @@ $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'companion-test-localappdata'
 New-Item -ItemType Directory -Force "$dataDir\Logs", "$dataDir\Songs\Artist - Song", $env:APPDATA, $env:LOCALAPPDATA | Out-Null
 Set-Content "$dataDir\Songs\Artist - Song\song.ini" "[song]`nartist = Artist`nname = Song"
 
-$publicDesktop = Join-Path $env:PUBLIC 'Desktop\Clone Hero Companion.lnk'
-$userDesktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Clone Hero Companion.lnk'
-$startMenuLnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Clone Hero Companion\Clone Hero Companion.lnk'
+$publicDesktop = Join-Path $env:PUBLIC "Desktop\$AppName.lnk"
+$userDesktop = Join-Path ([Environment]::GetFolderPath('Desktop')) "$AppName.lnk"
+$startMenuLnk = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\$AppName\$AppName.lnk"
 $msiLog = Join-Path $env:RUNNER_TEMP 'msi-install.log'
 function Show-ShortcutDiagnostics {
     Write-Output '--- shortcut diagnostics ---'
@@ -53,7 +55,7 @@ foreach ($package in @($PreviousInstaller, $Installer)) {
         throw "MSI install failed: $($install.ExitCode)"
     }
 }
-$exe = Join-Path $installDir 'CloneHeroCompanion.exe'
+$exe = Join-Path $installDir "$AppId.exe"
 # 1. A default silent install (and the upgrade from it) creates both shortcuts.
 Assert-Shortcuts $true $true 'default install + upgrade'
 $ffmpeg = Join-Path $installDir '_internal\bin\ffmpeg.exe'
@@ -75,8 +77,10 @@ if ($text -notmatch '(?m)^JS runtime  : deno \d+\.\d+\.\d+ \(bundled\)') { throw
 # Anonymous PO tokens: the bgutil plugin is loaded and its bundled server answered under the bundled Deno.
 if ($text -notmatch '(?m)^PO tokens   : .*plugin loaded') { throw 'Doctor did not report the bgutil plugin' }
 if ($text -notmatch '(?m)^PO tokens   : .*server ok') { throw 'Doctor did not report the PO token server' }
+# The beta marker must be in the bundle: without it this would be a second copy of the stable app.
+if ($AppId -like '*Beta' -and !$text.Contains('Update check: skipped (beta build)')) { throw 'The beta build does not know it is a beta' }
 # Uninstall removes the program but must preserve the library and user settings.
-$settings = Join-Path $env:APPDATA 'CloneHeroCompanion\keep-settings.txt'
+$settings = Join-Path $env:APPDATA "$AppId\keep-settings.txt"
 Set-Content $settings 'Keep user settings'
 $uninstall = Start-Process msiexec.exe -ArgumentList @('/x', "`"$Installer`"", '/qn', '/norestart') -Wait -PassThru
 if ($uninstall.ExitCode -notin @(0, 3010)) { throw "Uninstaller failed: $($uninstall.ExitCode)" }

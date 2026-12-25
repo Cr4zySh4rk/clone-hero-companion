@@ -5,6 +5,9 @@ name: Build apps
 #   macOS:   universal (Apple Silicon + Intel) .app in a .dmg
 #   Windows: MSI installer with an onedir app and stable helper paths
 #   Linux:   AppImage (own Qt window, X11 + Wayland), plus a one-release .tar.gz holding the same file
+#
+# Beta builds (a manual run with "beta" ticked, or a v*-beta* tag) are a separate app, "Clone Hero Companion Beta",
+# with its own names (scripts/build_identity.sh). They are never released: the installers are workflow artifacts.
 
 on:
   push:
@@ -12,6 +15,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      beta:
+        description: "Build the beta app (installers as workflow artifacts, no release)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,6 +27,7 @@ permissions:
 env:
   CHC_NO_TELEMETRY: "1"     # CI (tests and the smoke runs of the packaged app) must never send usage statistics
   CHC_ACCEPT_TERMS: "1"
+  IS_BETA: ${{ inputs.beta == true || (startsWith(github.ref, 'refs/tags/') && contains(github.ref_name, '-beta')) }}
 
 jobs:
   test:
@@ -34,7 +43,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && inputs.beta != true && !contains(github.ref_name, '-beta')
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -53,9 +62,11 @@ jobs:
     runs-on: macos-15
     env:
       PY: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
-      ASSET: CloneHeroCompanion-macOS-universal.dmg
     steps:
       - uses: actions/checkout@v5
+      - name: Build identity (stable or beta names)
+        shell: bash
+        run: source scripts/build_identity.sh
       - name: Install universal2 Python from python.org
         run: |
           curl -sSL -o py.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
@@ -74,10 +85,13 @@ jobs:
           pip download numpy==2.2.6 --no-deps --only-binary=:all: --platform macosx_10_13_x86_64 -d wheels/x86
           delocate-merge wheels/arm/*.whl wheels/x86/*.whl -w wheels/fused
           pip install wheels/fused/*.whl
+          # auto-charting: 1.19.2 has a universal2 wheel; installed after numpy so pip keeps the fused one
+          pip install onnxruntime==1.19.2
           python scripts/fuse_ffmpeg_mac.py build/bin/ffmpeg
           # Deno (pinned and SHA-256 verified in scripts/deno.lock.json) for yt-dlp's JS challenges
           python scripts/fetch_deno.py mac build/bin/deno
           python -c "import numpy, webview, yt_dlp; print('numpy', numpy.__version__)"
+          python -c "import onnxruntime; print('onnxruntime', onnxruntime.__version__)"
       - name: Build universal .app
         run: |
           source venv/bin/activate
@@ -85,9 +99,12 @@ jobs:
           iconutil -c icns build/icon/icon.iconset -o build/icon/icon.icns
           python scripts/stage_ytdlp_plugins.py
           pyinstaller --noconfirm --windowed --onedir --target-arch universal2 \
-            --name "Clone Hero Companion" --icon build/icon/icon.icns \
-            --osx-bundle-identifier com.cr4zysh4rk.clonehero-companion \
+            --name "$APP_NAME" --icon build/icon/icon.icns \
+            --osx-bundle-identifier "$BUNDLE_ID" \
             --add-data "chcompanion/web:chcompanion/web" \
+            --add-data "chcompanion/autochart/models:chcompanion/autochart/models" \
+            --hidden-import onnxruntime --collect-binaries onnxruntime \
+            $([ "$IS_BETA" = true ] && echo --add-data build/beta:chcompanion) \
             --add-binary "build/bin/ffmpeg:bin" \
             --add-binary "build/bin/deno:bin" \
             --add-data "packaging/licenses:licenses" \
@@ -97,10 +114,13 @@ jobs:
             --hidden-import yt_dlp.utils.traversal --hidden-import yt_dlp.networking.exceptions \
             --collect-data yt_dlp_ejs --hidden-import yt_dlp \
             --exclude-module tkinter run.py
-          APP="dist/Clone Hero Companion.app"
+          APP="dist/$APP_NAME.app"
           PLIST="$APP/Contents/Info.plist"
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$PLIST"
-          plutil -replace CFBundleShortVersionString -string "${GITHUB_REF_NAME#v}" "$PLIST" || true
+          VERSION="${GITHUB_REF_NAME#v}"
+          # a manual beta run has a branch name here
+          if [ "$IS_BETA" = true ]; then VERSION="$(python -c 'from chcompanion import __version__; print(__version__)')"; fi
+          plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST" || true
           plutil -replace NSHighResolutionCapable -bool true "$PLIST" || plutil -insert NSHighResolutionCapable -bool true "$PLIST"
           # Ad-hoc signing without the hardened runtime: Deno's V8 JIT needs no entitlements then.
           # (If a Developer ID + --options runtime is ever added, give bin/deno
@@ -110,13 +130,15 @@ jobs:
           codesign --force --sign - "$DENO_BIN"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict "$APP"
-          echo "Main executable:"; lipo -archs "$APP/Contents/MacOS/Clone Hero Companion"
+          echo "Main executable:"; lipo -archs "$APP/Contents/MacOS/$APP_NAME"
           echo "numpy:"; lipo -archs "$(find "$APP" -name '_multiarray_umath*.so' | head -1)"
+          echo "onnxruntime:"; lipo -archs "$(find "$APP" -name 'onnxruntime_pybind11_state*.so' | head -1)"
+          test -n "$(find "$APP" -name reducer.json)"
           echo "ffmpeg:"; lipo -archs "$(find "$APP" -path '*bin/ffmpeg' | head -1)"
           echo "deno:"; lipo -archs "$DENO_BIN"; test -x "$DENO_BIN"
       - name: Smoke test (arm64 and x86_64 under Rosetta)
         run: |
-          BIN="dist/Clone Hero Companion.app/Contents/MacOS/Clone Hero Companion"
+          BIN="dist/$APP_NAME.app/Contents/MacOS/$APP_NAME"
           mkdir -p "$RUNNER_TEMP/ch/Logs" "$RUNNER_TEMP/ch/Songs/Artist - Song"
           printf '[song]\nartist = Artist\nname = Song\n' > "$RUNNER_TEMP/ch/Songs/Artist - Song/song.ini"
           "$BIN" doctor --data-dir "$RUNNER_TEMP/ch" | tee doctor.txt
@@ -126,6 +148,7 @@ jobs:
           grep -q "^PO tokens   : .*plugin loaded" doctor.txt
           grep -q "^PO tokens   : .*server ok" doctor.txt
           grep -q "Contents/.*/bin/deno" doctor.txt
+          if [ "$IS_BETA" = true ]; then grep -q "^Update check: skipped (beta build)$" doctor.txt; fi
           (softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true)
           if arch -x86_64 true 2>/dev/null; then
             arch -x86_64 "$BIN" doctor --data-dir "$RUNNER_TEMP/ch" | tee doctor-x86.txt
@@ -135,16 +158,24 @@ jobs:
           fi
       - name: Make .dmg
         run: |
-          mkdir -p dmg && cp -R "dist/Clone Hero Companion.app" dmg/ && ln -s /Applications dmg/Applications
+          mkdir -p dmg && cp -R "dist/$APP_NAME.app" dmg/ && ln -s /Applications dmg/Applications
           # hdiutil sometimes fails with "Resource busy" on GitHub's macOS runners (2.8.0): retry a few times
           for i in 1 2 3 4 5; do
-            hdiutil create -volname "Clone Hero Companion" -srcfolder dmg -ov -format UDZO "$ASSET" && break
+            hdiutil create -volname "$APP_NAME" -srcfolder dmg -ov -format UDZO "$ASSET" && break
             [ "$i" = 5 ] && exit 1
             echo "hdiutil failed (attempt $i), retrying"; sleep $((i * 10))
           done
           ls -la "$ASSET"
+      - name: Upload beta installer
+        if: env.IS_BETA == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloneHeroCompanionBeta-macos
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && env.IS_BETA != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
@@ -157,10 +188,11 @@ jobs:
     permissions:
       contents: write
       id-token: write
-    env:
-      ASSET: CloneHeroCompanion-windows-x64.msi
     steps:
       - uses: actions/checkout@v5
+      - name: Build identity (stable or beta names)
+        shell: bash
+        run: source scripts/build_identity.sh
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -184,8 +216,11 @@ jobs:
           python -c "import imageio_ffmpeg, shutil; shutil.copy2(imageio_ffmpeg.get_ffmpeg_exe(), 'build/bin/ffmpeg.exe')"
           python scripts/fetch_deno.py windows build/bin/deno.exe
           python scripts/stage_ytdlp_plugins.py
-          pyinstaller --noconfirm --onedir --windowed --name CloneHeroCompanion --icon build/icon/icon.ico \
+          pyinstaller --noconfirm --onedir --windowed --name "$APP_ID" --icon build/icon/icon.ico \
             --add-data "chcompanion/web:chcompanion/web" \
+            --add-data "chcompanion/autochart/models:chcompanion/autochart/models" \
+            --hidden-import onnxruntime --collect-binaries onnxruntime \
+            $([ "$IS_BETA" = true ] && echo --add-data build/beta:chcompanion) \
             --add-binary "build/bin/ffmpeg.exe:bin" \
             --add-binary "build/bin/deno.exe:bin" \
             --add-data "packaging/licenses:licenses" \
@@ -210,9 +245,9 @@ jobs:
           signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ vars.WINDOWS_SIGNING_PROFILE }}
           files: |
-            ${{ github.workspace }}\dist\CloneHeroCompanion\CloneHeroCompanion.exe
-            ${{ github.workspace }}\dist\CloneHeroCompanion\_internal\bin\ffmpeg.exe
-            ${{ github.workspace }}\dist\CloneHeroCompanion\_internal\bin\deno.exe
+            ${{ github.workspace }}\dist\${{ env.APP_ID }}\${{ env.APP_ID }}.exe
+            ${{ github.workspace }}\dist\${{ env.APP_ID }}\_internal\bin\ffmpeg.exe
+            ${{ github.workspace }}\dist\${{ env.APP_ID }}\_internal\bin\deno.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
@@ -234,7 +269,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_SIGNING_ENABLED == 'true'
         shell: pwsh
         run: |
-          foreach ($file in @($env:ASSET, 'dist/CloneHeroCompanion/CloneHeroCompanion.exe', 'dist/CloneHeroCompanion/_internal/bin/ffmpeg.exe', 'dist/CloneHeroCompanion/_internal/bin/deno.exe')) {
+          foreach ($file in @($env:ASSET, "dist/$env:APP_ID/$env:APP_ID.exe", "dist/$env:APP_ID/_internal/bin/ffmpeg.exe", "dist/$env:APP_ID/_internal/bin/deno.exe")) {
             $signature = Get-AuthenticodeSignature $file
             if ($signature.Status -ne 'Valid') { throw "Invalid signature: $file" }
           }
@@ -244,9 +279,17 @@ jobs:
         run: '"Windows build is unsigned: signing has not been configured. See docs/windows-signing.md." >> $env:GITHUB_STEP_SUMMARY'
       - name: Test installed app, FFmpeg, Deno, upgrade and uninstall
         shell: pwsh
-        run: ./scripts/smoke_windows.ps1 -Installer (Join-Path $pwd $env:ASSET) -PreviousInstaller (Join-Path $pwd "build/smoke-previous.msi")
+        run: ./scripts/smoke_windows.ps1 -Installer (Join-Path $pwd $env:ASSET) -PreviousInstaller (Join-Path $pwd "build/smoke-previous.msi") -AppName $env:APP_NAME -AppId $env:APP_ID
+      - name: Upload beta installer
+        if: env.IS_BETA == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloneHeroCompanionBeta-windows
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && env.IS_BETA != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -257,11 +300,12 @@ jobs:
     if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: ubuntu-22.04
     env:
-      ASSET: CloneHeroCompanion-linux-x86_64.AppImage
-      LEGACY_ASSET: CloneHeroCompanion-linux-x64.tar.gz
       APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
     steps:
       - uses: actions/checkout@v5
+      - name: Build identity (stable or beta names)
+        shell: bash
+        run: source scripts/build_identity.sh
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -284,9 +328,12 @@ jobs:
           python scripts/make_icon.py build/icon
           # onedir (no per-launch unpacking); scripts/qt_excludes.py keeps unused Qt modules out of the bundle
           python scripts/stage_ytdlp_plugins.py
-          pyinstaller --noconfirm --onedir --console --name CloneHeroCompanion \
+          pyinstaller --noconfirm --onedir --console --name "$APP_ID" \
             --add-binary "build/bin/deno:bin" --add-data "packaging/licenses:licenses" \
             --add-data "chcompanion/web:chcompanion/web" --add-data "build/icons:icons" \
+            --add-data "chcompanion/autochart/models:chcompanion/autochart/models" \
+            --hidden-import onnxruntime --collect-binaries onnxruntime \
+            $([ "$IS_BETA" = true ] && echo --add-data build/beta:chcompanion) \
             --add-data "chcompanion/vendor/bgutil:chcompanion/vendor/bgutil" \
             --add-data "build/ytdlp_plugins/yt_dlp_plugins:yt_dlp_plugins" \
             --hidden-import yt_dlp.extractor.youtube.pot.provider --hidden-import yt_dlp.extractor.youtube.pot.utils \
@@ -296,7 +343,7 @@ jobs:
             --hidden-import PySide6.QtWebChannel --exclude-module tkinter $(python scripts/qt_excludes.py) run.py
           curl -fsSL -o appimagetool "$APPIMAGETOOL_URL"
           chmod +x appimagetool
-          APPIMAGE_EXTRACT_AND_RUN=1 scripts/build_appimage.sh dist/CloneHeroCompanion build/icons "$ASSET" ./appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 scripts/build_appimage.sh "dist/$APP_ID" build/icons "$ASSET" ./appimagetool
       - name: Smoke test
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -307,10 +354,10 @@ jobs:
           ls -l "$ASSET"
           # AppDir contents: desktop entry, icon, bundled deno and ffmpeg
           ./"$ASSET" --appimage-extract >/dev/null
-          grep -q "^StartupWMClass=CloneHeroCompanion$" squashfs-root/CloneHeroCompanion.desktop
-          grep -q "^Categories=Game;AudioVideo;$" squashfs-root/CloneHeroCompanion.desktop
-          test -f squashfs-root/usr/share/icons/hicolor/256x256/apps/CloneHeroCompanion.png
-          I=squashfs-root/usr/lib/CloneHeroCompanion/_internal
+          grep -q "^StartupWMClass=$APP_ID$" "squashfs-root/$APP_ID.desktop"
+          grep -q "^Categories=Game;AudioVideo;$" "squashfs-root/$APP_ID.desktop"
+          test -f "squashfs-root/usr/share/icons/hicolor/256x256/apps/$APP_ID.png"
+          I="squashfs-root/usr/lib/$APP_ID/_internal"
           test -x "$I/bin/deno"
           ls "$I"/imageio_ffmpeg/binaries/ffmpeg-* >/dev/null
           rm -rf squashfs-root
@@ -321,6 +368,7 @@ jobs:
           grep -Eq "^JS runtime  : deno [0-9.]+ \(bundled\)" doctor.txt
           grep -q "^PO tokens   : .*plugin loaded" doctor.txt
           grep -q "^PO tokens   : .*server ok" doctor.txt
+          if [ "$IS_BETA" = true ]; then grep -q "^Update check: skipped (beta build)$" doctor.txt; fi
           grep -q "^ffmpeg check: OK" doctor.txt
           grep -q "^ffmpeg media: OK" doctor.txt
           grep -q "^Window      : native (qt/xcb)" doctor.txt
@@ -333,12 +381,21 @@ jobs:
               --data-dir "$RUNNER_TEMP/ch" > nodisplay.txt 2>&1; then echo "expected a failure"; exit 1; fi
           grep -q "no display" nodisplay.txt
       - name: Legacy tar.gz
+        if: env.IS_BETA != 'true'
         # Kept for one release: the same AppImage as a single file, so "tar xzf; ./CloneHeroCompanion" still works.
         run: |
           mkdir legacy && cp "$ASSET" legacy/CloneHeroCompanion
           tar -C legacy -czf "$LEGACY_ASSET" CloneHeroCompanion
+      - name: Upload beta installer
+        if: env.IS_BETA == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CloneHeroCompanionBeta-linux
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && env.IS_BETA != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" "$ASSET" "$LEGACY_ASSET" --repo "$GITHUB_REPOSITORY" --clobber

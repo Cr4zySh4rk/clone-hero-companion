@@ -2,4 +2,5 @@
 # AppImage entry point: start the bundled (PyInstaller onedir) app. The AppImage runtime sets $APPIMAGE and $APPDIR.
 HERE="$(dirname "$(readlink -f "$0")")"
 export APPDIR="${APPDIR:-$HERE}"
-exec "$HERE/usr/lib/CloneHeroCompanion/CloneHeroCompanion" "$@"
+APP_ID=CloneHeroCompanion      # scripts/build_appimage.sh rewrites this line for the beta
+exec "$HERE/usr/lib/$APP_ID/$APP_ID" "$@"

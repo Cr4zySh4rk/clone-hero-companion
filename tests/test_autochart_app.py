@@ -65,7 +65,7 @@ class AppCase(unittest.TestCase):
     beta = True
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)     # the library's background scan may still write
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
         self.songs = root / "Songs"

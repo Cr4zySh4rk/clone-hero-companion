@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Flag hard-coded, user-visible English in the web UI sources (a heuristic, not a parser).
 
-    python3 scripts/i18n_lint.py            # lints app.js, app.html, index.html, i18n.js
+    python3 scripts/i18n_lint.py            # lints app.js, app.html, index.html, i18n.js, update.js, autochart.js
 
 What it flags:
   * app.html / index.html: text nodes, and title / placeholder / aria-label values, that are not covered by data-i18n*
@@ -144,7 +144,7 @@ def lint_all() -> dict[str, list[tuple[int, str]]]:
     out = {}
     for name in ("app.html", "index.html"):
         out[name] = lint_html(WEB / name)
-    for name in ("app.js", "i18n.js", "update.js"):
+    for name in ("app.js", "i18n.js", "update.js", "autochart.js"):
         out[name] = lint_js(WEB / name)
     # the Now Playing page keeps its script inline
     inline = re.search(r"<script>\n(.*?)</script>", (WEB / "index.html").read_text("utf-8"), re.S)
