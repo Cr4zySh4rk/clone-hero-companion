@@ -261,3 +261,63 @@ The split does **not** beat writing the single transcription for both parts: the
   official Expert, so it is the reducer); guitar Easy keeps about 15-20% too many notes.
 * The held-out 20% of the library has not been evaluated on its own.
 * Onset nets stopped improving at this size and corpus (#23); the next step is the bigger GPU retrain above.
+
+## Star power and scoring
+
+`starpower.py` places phrases, `chopt.py` scores a part and finds its best star power path,
+`train_starpower.py` trains (`--work DIR` resumes) and compares (`--eval dev|held|final [--notes generated]`).
+`eval_generate.py` prints `sp/<instrument>` rows on exit.
+
+### Scoring rules used
+
+Sources: Clone Hero manual (wiki.clonehero.net, "How to play"), "How CHOpt works"
+(genericmadscientist.github.io) and CHOpt's engine values. 50 a gem (pro cymbal 65, .chart accent/ghost
+x2); sustains ceil(length / floor(res / 25)) points (about 27 a beat at res 192), not multiplied by chords;
+1x-4x every 10 combo (a chord is one, each drum gem is one); star power doubles; phrase 1/4 bar, whammy
+1/30 bar a beat, activate from 1/2, a full bar lasts 8 measures. Assumed: full combo and whammy; no
+squeezes or early whammy; drums activate anywhere (fills are not in the chart model), so drum figures are
+an upper bound; no solo bonus.
+
+### What officials do (3,150 training charts)
+
+Harmonix: about 11 phrases a part, about 4 beats long, one per 42 beats, 61-73% start on a bar's first
+beat. Neversoft: 8-9 phrases, 4 (drums) to 8 (guitar, bass) beats, one per 57-60 beats, 55-64% on the bar.
+Lower difficulties always have notes inside the phrases; our chart stores star power per instrument, so
+all difficulties share the spans. Optimiser on 300 random official charts: median star power gain .28-.30
+(Harmonix guitar/bass), .17-.27 (Neversoft, drums lowest), median 3-4 activations.
+
+### Iterations
+
+| # | change | result |
+|---|---|---|
+| 1 | even note spacing (old method) | dev IoU .064, hit .19 |
+| 2 | boosted trees score every candidate span (51 features), even-spacing search; 2,847 charts, 1.38M rows, 160 iterations | validation hit .32, IoU .14 |
+| 3 | spacing weight 0.25 chosen on validation titles | |
+| 4 | phrase count scale 0.94 chosen on dev | dev count ratio 1.06 -> .98, hit .279 -> .287 |
+
+### Results (true stems; all styles and instruments pooled; official values in brackets)
+
+`IoU`: time overlap with the official phrases; `hit`: phrases overlapping an official one; `start`:
+starting within 0.25 s of one; `on bar`: starting on a bar line; `gain`: optimal path's share added.
+
+| set, notes, method | count ratio | beats | on bar | IoU | hit | start | gain | activations ratio |
+|---|---|---|---|---|---|---|---|---|
+| dev, official, spaced | 1.05 | 4.9 (5.5) | .72 (.79) | .064 | .19 | .07 | .242 (.251) | .96 |
+| dev, official, model | 0.98 | 5.8 (5.5) | .85 (.79) | .118 | .29 | .16 | .233 (.251) | .99 |
+| final, official, spaced | 1.09 | 4.9 (5.4) | .79 (.73) | .060 | .18 | .06 | .235 (.243) | .98 |
+| final, official, model | 1.01 | 5.7 (5.4) | .91 (.73) | .113 | .28 | .13 | .237 (.243) | .97 |
+| final, generated, spaced | 1.09 | 5.0 (5.4) | .91 (.73) | .052 | .18 | .06 | .208 (.243) | .99 |
+| final, generated, model | 1.15 | 5.6 (5.4) | .86 (.73) | .075 | .23 | .08 | .241 (.243) | 1.12 |
+
+Dev with generated notes was run before iteration 4: spaced IoU .066 / hit .19, model .077 / .24, count
+ratio 1.07 / 1.12; guitar IoU was slightly worse than spacing (.065 vs .073).
+
+### Limits
+
+* About 7 in 10 phrases do not overlap an official one: which exact bars charters picked is mostly not
+  predictable from the notes. Count, length and scoring potential match well.
+* Phrases start on bar lines more often than official ones.
+* On generated charts there are 12-19% too many phrases on guitar/bass/drums (final): the count follows
+  the estimated beat count, and beat errors (half/double tempo) carry over.
+* Generated-note figures use true stems and the generator as it was at the time; separated stems untested.
+* No unison phrases, drum activation fills or solo sections are written.

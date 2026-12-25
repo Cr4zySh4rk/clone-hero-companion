@@ -22,6 +22,7 @@ import gen_data as G  # noqa: E402
 from chcompanion.autochart import beats as B  # noqa: E402
 from chcompanion.autochart import chartio, drums, net, pitched, reduce  # noqa: E402
 from chcompanion.autochart.separate import decode_audio  # noqa: E402
+from chcompanion.autochart import starpower  # noqa: E402
 
 TOL = 0.05
 
@@ -245,6 +246,7 @@ def evaluate(split: str, mode: str, instruments: list, oracle: bool = False, per
             c = Counter()
             expert = d.generate(inst)
             d.score(inst, expert, c)
+            starpower.eval_hook(d, inst, expert)      # pooled report printed on exit
             if chained:
                 chain(d, inst, expert, levels)
             total[(song["style"], inst)].update(c)

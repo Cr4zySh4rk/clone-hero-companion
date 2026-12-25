@@ -8,6 +8,7 @@ stems, or its audio): the new parts use its tempo map, so ``chartio.merge_into_f
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from pathlib import Path
@@ -16,11 +17,12 @@ import numpy as np
 
 from .. import cancel as _cancel
 from . import beats as _beats
-from . import chartio, drums, features as F, pitched, reduce
+from . import chartio, drums, features as F, pitched, reduce, starpower
 from .chartio import CHART_RESOLUTION, DIFFICULTIES, INSTRUMENTS, Chart, Note
 from .conventions import convention
 from .separate import decode_audio
 
+log = logging.getLogger(__name__)
 STYLES = ("harmonix", "neversoft")
 STEM_SUFFIXES = (".opus", ".ogg", ".mp3", ".wav", ".flac", ".m4a")
 
@@ -47,8 +49,26 @@ def _load(source) -> np.ndarray:
     return decode_audio(source)
 
 
-def add_star_power(notes: list, resolution: int, style: str, instrument: str) -> list:
-    """[(tick, length)]: phrases spaced and sized like official ones, each starting on a note."""
+def add_star_power(notes: list, resolution: int, style: str, instrument: str,
+                   chart: Chart | None = None) -> list:
+    """[(tick, length)]: phrases placed like official ones (see starpower.py), for the Expert ``notes``.
+
+    ``chart`` supplies tempos, time signatures, sections, the phrases of instruments charted earlier and
+    the easier difficulties (which share the phrases). Falls back to plain spacing if the model fails.
+    """
+    try:
+        if chart is None:
+            chart = Chart(resolution)
+        others = [s for k, v in chart.star_power.items() if k != instrument for s in v]
+        lower = [chart.parts[(instrument, d)] for d in DIFFICULTIES[:3] if (instrument, d) in chart.parts]
+        return starpower.place(notes, chart, style, instrument, others, lower)
+    except Exception:      # never lose a generated chart over star power
+        log.warning("star power model failed; spacing phrases evenly", exc_info=True)
+        return _spaced_star_power(notes, resolution, style, instrument)
+
+
+def _spaced_star_power(notes: list, resolution: int, style: str, instrument: str) -> list:
+    """Phrases of a fixed length at even note intervals."""
     c = convention(style, instrument)
     if len(notes) < 24:
         return []
@@ -175,7 +195,7 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
                 continue
             for diff, n in all_levels(notes, inst).items():
                 chart.parts[(inst, diff)] = n
-            sp = add_star_power(notes, chart.resolution, style, inst)
+            sp = add_star_power(notes, chart.resolution, style, inst, chart)
             if sp:
                 chart.star_power[inst] = sp
         if rhythm:
