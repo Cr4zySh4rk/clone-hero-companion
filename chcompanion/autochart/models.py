@@ -4,7 +4,8 @@ REGISTRY lists the models; CURRENT names the one to download. The files are made
 scripts/autochart/export_demucs.py (four stems) and winkit/export6s.py (six) and published as release assets. Downloads are
 resumable (a .part file, continued with an HTTP Range request), verified against the SHA-256 below and only
 then renamed into place, so path() either does not exist or is a complete, verified model. An older model
-that is already downloaded stays in use until the current one has been fetched (see available()).
+that is already downloaded stays in use until the current one has been fetched (see available()); its
+owner is offered the current one once (upgrade_offer(), decline_upgrade()).
 
 For testing before the asset is published: CHC_AUTOCHART_MODEL_URL replaces the address (file:// works too).
 """
@@ -38,12 +39,11 @@ REGISTRY = {
     "htdemucs": Model(
         "htdemucs-v1-fp16.onnx", _RELEASES + "autochart-models-1/htdemucs-v1-fp16.onnx",
         "a36e9fbb8fe746b22494e6da49d4b198507fe8fc8857dbcd5f542ff0d3ef21ed", 90753431, SOURCES),
-    # to do: size and sha256 from winkit_out/htdemucs6s-ft-v1.json, publish the file, then set CURRENT
     "htdemucs6s": Model(
         "htdemucs6s-ft-v1-fp16.onnx", _RELEASES + "autochart-models-2/htdemucs6s-ft-v1-fp16.onnx",
-        "", 0, SOURCES_6),
+        "d6d443adb13ab3c103763e21c2e6b71cbb1a95796b874769c2d02922cfa2f781", 60144878, SOURCES_6),
 }
-CURRENT = "htdemucs"
+CURRENT = "htdemucs6s"
 
 _CHUNK = 1 << 18
 _LOCK = threading.Lock()         # one download at a time: they share the .part file
@@ -92,6 +92,24 @@ def available() -> Path | None:
         if is_present(model=model):
             return path(model)
     return None
+
+
+def _declined() -> Path:
+    return path().with_name(current().name + ".declined")
+
+
+def upgrade_offer() -> bool:
+    """Whether to ask about the current model: an older one is in use and the user has not said no."""
+    older = any(is_present(model=m) for m in REGISTRY.values() if m != current())
+    return older and not is_present() and not _declined().exists()
+
+
+def decline_upgrade() -> None:
+    """Keep the older model and don't ask about this one again."""
+    try:
+        _declined().touch()
+    except OSError:
+        pass                    # it will just be asked again
 
 
 def download(progress=None, cancel: threading.Event | None = None) -> Path:

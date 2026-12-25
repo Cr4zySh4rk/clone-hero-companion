@@ -257,6 +257,9 @@ $("#acGo").onclick = async () => {
     if (r.needModel) {
       const ok = await ask({ title: tr("ac.model_title", { mb: Math.round(r.size / 1e6) }), text: tr("ac.model_text"), ok: tr("ac.model_ok") });
       r = ok ? await api("/api/autochart/start", { ...body, downloadModel: true }) : null;
+    } else if (r.offerModel) {      // asked once: the older model keeps working
+      const ok = await ask({ title: tr("ac.upgrade_title", { mb: Math.round(r.size / 1e6) }), text: tr("ac.upgrade_text"), ok: tr("ac.model_ok"), cancel: tr("ac.upgrade_keep") });
+      r = await api("/api/autochart/start", { ...body, [ok ? "downloadModel" : "keepModel"]: true });
     }
     if (r) { toast(tr("toast.queued_one")); await pollJobs(true); }
   } catch (e) { toast(e.message, 6000); }

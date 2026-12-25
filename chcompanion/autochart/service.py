@@ -389,6 +389,13 @@ def start(c, body: dict) -> dict:
     if separates and models.available() is None:
         if not body.get("downloadModel"):
             return {"needModel": True, "size": models.current().size}
+    elif separates and not models.is_present():          # an older model works; offer the current one once
+        if body.get("downloadModel"):
+            opts["upgrade"] = True
+        elif body.get("keepModel"):
+            models.decline_upgrade()
+        elif models.upgrade_offer():
+            return {"offerModel": True, "size": models.current().size}
     opts["separates"] = separates
     # song_id (in place only): the job waits while that song is being played, like every job that changes a song
     job = Job("autochart", _("ac.job_title", name=title), options=opts, priority=PRIO_USER,
@@ -481,8 +488,11 @@ def _generate(progress, separates: bool, **kw):
         SEPARATION_LOCK.release()
 
 
-def _ensure_model(progress) -> None:
-    if models.available() is not None:
+def _ensure_model(progress, upgrade: bool = False) -> None:
+    """Download the model if there is none, or (upgrade) the current one over an older one. A failed upgrade
+    (offline, say) is not an error: the older model is used, and the offer comes again next time."""
+    older = models.available()
+    if older is not None and (not upgrade or models.is_present()):
         return
     last = [-1]
 
@@ -495,7 +505,9 @@ def _ensure_model(progress) -> None:
     try:
         models.download(report)
     except models.ModelError as e:
-        raise AutochartError(_("ac.err.model", detail=str(e))) from e
+        if older is None:
+            raise AutochartError(_("ac.err.model", detail=str(e))) from e
+        log.warning("keeping the older separation model: %s", e)
 
 
 def intensity(instrument: str, notes: list, chart) -> int:
@@ -543,7 +555,7 @@ def run(c, job: Job, progress) -> str:
     work = Path(tempfile.mkdtemp(prefix="chc-ac-", dir=cache_dir()))
     try:
         if o.get("separates"):
-            _ensure_model(progress)
+            _ensure_model(progress, o.get("upgrade", False))
         if o["source"] == "library":
             return _run_library(c, job, progress, work)
         return _run_new(c, job, progress, work)
@@ -731,7 +743,7 @@ def _run_library(c, job: Job, progress, work: Path) -> str:
             delay = 0.0
         separates = needs_separation(todo, _stem_roles(names))
         if separates:
-            _ensure_model(progress)
+            _ensure_model(progress, job.options.get("upgrade", False))
         made = _generate(progress, separates, audio=[folder / n for n in names], stems=stems or None,
                          instruments=instruments, style=o["style"], difficulties=levels, split_guitar=split,
                          timeline=chart, delay=delay + chart.offset)

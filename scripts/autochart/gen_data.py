@@ -116,8 +116,13 @@ def stem_groups(stems: Path) -> dict:
     return {k: v for k, v in groups.items() if v}
 
 
+def sep_root() -> Path:
+    """The separated test stems: CHC_AC_SEP, else <data>/sep."""
+    return env("CHC_AC_SEP", DATA / "sep", Path)
+
+
 def sep_dir(song: dict) -> Path | None:
-    d = DATA / "sep" / song["key"]
+    d = sep_root() / song["key"]
     return d if (d / "done").exists() and ((d / "guitar.opus").exists() or (d / "other.opus").exists()) else None
 
 
@@ -167,7 +172,10 @@ def song_features(song: dict, separated: bool = False) -> dict | None:
 
 
 def cache_path(song: dict, separated: bool = False) -> Path:
-    return CACHE / f"{song['key']}{'.sep' if separated else ''}.npz"
+    # features of another set of separations get their own cache files
+    root = sep_root()
+    tag = ".sep" if root == DATA / "sep" else f".sep-{root.name}"
+    return CACHE / f"{song['key']}{tag if separated else ''}.npz"
 
 
 def cache_song(song: dict, separated: bool = False) -> Path | None:

@@ -226,8 +226,8 @@ class RegistryTest(unittest.TestCase):
         self.old, self.new = old, new
 
     def test_default_and_sources(self):
-        self.assertEqual(models.CURRENT, "htdemucs")
-        self.assertEqual(models.path().name, "htdemucs-v1-fp16.onnx")
+        self.assertEqual(models.CURRENT, "htdemucs6s")
+        self.assertEqual(models.path().name, "htdemucs6s-ft-v1-fp16.onnx")
         self.assertEqual(self.old.sources, sep.SOURCES)
         self.assertEqual(self.new.sources, sep.SOURCES_6)
 
@@ -240,6 +240,19 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual(models.available(), models.path(self.old))
             models.path().write_bytes(b"new!")
             self.assertEqual(models.available(), models.path())
+
+    def test_the_newer_model_is_offered_once_to_owners_of_the_older_one(self):
+        self.assertFalse(models.upgrade_offer())          # nothing yet: the plain download question
+        models.path(self.old).write_bytes(b"old")
+        self.assertTrue(models.upgrade_offer())
+        models.decline_upgrade()
+        self.assertFalse(models.upgrade_offer())
+        self.assertEqual(models.available(), models.path(self.old))
+
+    def test_nothing_to_offer_with_the_current_model(self):
+        models.path(self.old).write_bytes(b"old")
+        models.path().write_bytes(b"new!")
+        self.assertFalse(models.upgrade_offer())
 
     def test_unpublished_model_is_a_clear_error(self):
         with mock.patch.dict(models.REGISTRY, {"htdemucs6s": self.new._replace(size=0)}), \

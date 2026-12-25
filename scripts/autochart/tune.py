@@ -19,7 +19,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eval_generate as E  # noqa: E402
 import gen_data as G  # noqa: E402
-from chcompanion.autochart import conventions, drums  # noqa: E402
+from chcompanion.autochart import conventions, drums, grammar  # noqa: E402
 
 PATH = G.MODELS / "conventions.json"
 
@@ -31,10 +31,15 @@ def save(style: str, inst: str, values: dict):
     conventions._learned.cache_clear()
 
 
+def made(d, inst: str, params: dict, frets: bool = False) -> list:
+    """The Expert part as the app writes it: decoded (shaped on separated stems), then the grammar."""
+    return grammar.clean(d.generate(inst, params, frets=frets), inst, "expert", d.song["style"])
+
+
 def counts(data: list, inst: str, params: dict, frets: bool = False) -> Counter:
     total = Counter()
     for d in data:
-        d.score(inst, d.generate(inst, params, frets=frets), total)
+        d.score(inst, made(d, inst, params, frets), total)
     return total
 
 
@@ -71,7 +76,7 @@ def tune_pitched(data: list, inst: str, style: str):
     def chord_rate(v):
         c = Counter()
         for d in data:
-            d.score(inst, d.generate(inst, params | {"chord_threshold": v}, frets=False), c)
+            d.score(inst, made(d, inst, params | {"chord_threshold": v}), c)
         return -abs(c["gen_chord"] / max(c["gen"], 1) - chord_ref)
 
     params["chord_threshold"] = best_of((0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85), chord_rate)
@@ -104,7 +109,12 @@ def main():
     ap.add_argument("--instruments", nargs="+", default=["drums", "bass", "guitar"])
     args = ap.parse_args()
     songs = G.external_songs("dev")
-    data = [d for d in (E.SongData(s, args.mode, args.instruments) for s in songs) if d.ok]
+    data = []
+    for s in songs:
+        d = E.SongData(s, args.mode, args.instruments)
+        if d.ok:
+            d.z = None      # only needed to build prob and audio; keeping it for 40 songs runs out of memory
+            data.append(d)
     for style in ("harmonix", "neversoft"):
         for inst in args.instruments:
             part = [d for d in data if d.song["style"] == style and inst in d.prob]

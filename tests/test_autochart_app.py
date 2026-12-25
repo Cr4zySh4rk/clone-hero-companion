@@ -346,6 +346,24 @@ class NewSongTests(AppCase):
         self.assertIn("boom", str(job.error))
         self.assertEqual(list(self.songs.iterdir()), [])
 
+    def test_the_newer_model_is_offered_and_can_be_declined_or_fail(self):
+        with mock.patch.object(models, "is_present", lambda *a, **k: False), \
+                mock.patch.object(models, "available", lambda: Path("older.onnx")):
+            with mock.patch.object(models, "upgrade_offer", lambda: True):
+                self.assertEqual(service.start(self.c, self.body()),
+                                 {"offerModel": True, "size": models.current().size})
+                self.assertEqual(self.c.jobs.jobs, {})
+            with mock.patch.object(models, "decline_upgrade") as decline, \
+                    mock.patch.object(models, "download") as download:
+                job = self.do(self.body(keepModel=True))
+            decline.assert_called_once()
+            download.assert_not_called()
+            self.assertEqual(job.status, "done", job.error)
+            with mock.patch.object(models, "download", side_effect=models.ModelError("offline")) as download:
+                job = self.do(self.body(downloadModel=True, title="Again"))
+            download.assert_called_once()
+            self.assertEqual(job.status, "done", job.error)
+
     def test_the_model_is_asked_for_once(self):
         with mock.patch.object(models, "available", lambda: None):
             self.assertEqual(service.start(self.c, self.body()), {"needModel": True, "size": models.current().size})

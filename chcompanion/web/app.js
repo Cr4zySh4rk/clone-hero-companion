@@ -31,13 +31,13 @@ function toast(msg, ms = 2600, onclick = null) {
   t.onclick = onclick; t.style.cursor = onclick ? "pointer" : ""; t.style.pointerEvents = onclick ? "auto" : "";
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), ms);
 }
-function ask({ title, text = "", input = null, select = null, ok = null, danger = false }) {
+function ask({ title, text = "", input = null, select = null, ok = null, cancel = null, danger = false }) {
   return new Promise((resolve) => {
     const dlg = $("#dlg"), f = $("#dlgForm");
     f.innerHTML = `<h2>${esc(title)}</h2>${text ? `<p class="hint" style="white-space:pre-line;max-height:45vh;overflow:auto">${esc(text)}</p>` : ""}
       ${select ? `<select id="dlgSel">${select.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")}</select>` : ""}
       ${input !== null ? `<input type="text" id="dlgIn" value="${esc(input)}" placeholder="${esc(title)}">` : ""}
-      <div class="btns"><button value="cancel" class="ghost">${esc(tr("common.cancel"))}</button><button value="ok" class="${danger ? "danger" : "primary"}">${esc(ok || tr("common.ok"))}</button></div>`;
+      <div class="btns"><button value="cancel" class="ghost">${esc(cancel || tr("common.cancel"))}</button><button value="ok" class="${danger ? "danger" : "primary"}">${esc(ok || tr("common.ok"))}</button></div>`;
     dlg.onclose = () => {
       if (dlg.returnValue !== "ok") return resolve(null);
       resolve({ input: $("#dlgIn")?.value ?? null, select: $("#dlgSel")?.value ?? null });
