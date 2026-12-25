@@ -29,7 +29,7 @@
  "ac.inst.bass": "Bass",
  "ac.inst.drums": "Drums",
  "ac.inst.rhythm": "Rhythm guitar",
- "ac.inst.split": "Lead + Rhythm guitar",
+ "ac.inst.split": "Rhythm guitar (same as lead, for co-op)",
  "ac.style": "Style",
  "ac.style.harmonix": "Rock Band style (Harmonix)",
  "ac.style.neversoft": "Guitar Hero style (Neversoft)",

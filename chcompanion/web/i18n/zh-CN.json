@@ -28,7 +28,7 @@
  "ac.inst.bass": "贝斯",
  "ac.inst.drums": "鼓",
  "ac.inst.rhythm": "节奏吉他",
- "ac.inst.split": "主音 + 节奏吉他",
+ "ac.inst.split": "节奏吉他（与主音相同，用于合作）",
  "ac.style": "风格",
  "ac.style.harmonix": "Rock Band 风格（Harmonix）",
  "ac.style.neversoft": "Guitar Hero 风格（Neversoft）",

@@ -29,7 +29,7 @@
  "ac.inst.bass": "Baixo",
  "ac.inst.drums": "Bateria",
  "ac.inst.rhythm": "Guitarra base",
- "ac.inst.split": "Guitarra solo + base",
+ "ac.inst.split": "Guitarra base (igual à solo, para cooperativo)",
  "ac.style": "Estilo",
  "ac.style.harmonix": "Estilo Rock Band (Harmonix)",
  "ac.style.neversoft": "Estilo Guitar Hero (Neversoft)",
