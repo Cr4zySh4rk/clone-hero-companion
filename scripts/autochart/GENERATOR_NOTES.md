@@ -42,6 +42,7 @@ Only Harmonix and Neversoft charts are used. Community charts are never read for
 | variable | meaning | default |
 |---|---|---|
 | `CHC_AC_DATA` | charts, stems, test sets | `/home/claude/acdata` |
+| `CHC_AC_SEP` | separated test stems | `<data>/sep` |
 | `CHC_AC_CACHE` | feature cache | `/home/claude/acwork/cache` |
 | `CHC_AC_OUT` | trained models, checkpoints, conventions.json (seeded with the shipped ones; evaluation then uses them) | repo `models/` |
 | `CHC_AC_DEVICE` | `cpu` or `cuda` (training, separating) | `cpu` |
@@ -526,3 +527,95 @@ The fine-tuned net is under 1 MB; the size limit played no part.
   slightly worse lane accuracy. Not shipped: the rule asked for a model that beats (a).
 * A real rhythm model needs more songs with stems where the parts differ, from more than one band, and
   Harmonix ones.
+
+## GPU round 1 + cloud pieces
+
+The first GPU round (on an older copy of the code) folded into the current one, which has the pieces
+made meanwhile: star power placement, density shaping, HOPO model, grammar, Easy/Medium sustain limit.
+
+* **From the GPU round:** `beat/drums/bass/guitar/fret_bass/fret_guitar.onnx`, `reducer.json`,
+  `conventions.json` (no key had been added to it since, so it is taken as it is), and the separator
+  `htdemucs6s-ft-v1-fp16.onnx` (fine-tuned six stems, 60 MB, dev SDR over the charted stems 7.21 against
+  6.76 for the four-stem model). It is now `models.CURRENT`; its release asset
+  (`autochart-models-2`) must be uploaded before shipping. Owners of the four-stem model are asked once;
+  declining, or a failed download, keeps the old one working.
+* **Shaping on separated stems:** swept again with the new separator. Bass -0.3 now costs onset F
+  (.8952 unshaped, .8910 at -0.3): off. Guitar 0.25 stays, but is close to neutral: Expert F .8175 (.8161
+  unshaped), NPS-curve corr .708 (.695); Easy F .673 (.678).
+* **Sustain limit:** still needed with the new reducer (bass Easy sustain share .278 -> .148, guitar
+  Easy .287 -> .202; official .115 and .179).
+* **HOPO model:** agreement equals the natural rule's on every part: no benefit, no harm; kept.
+* **Star power** (dev, separated, generated notes), learned against even spacing: hit guitar .255 / .200,
+  bass .284 / .193, drums .240 / .138; guitar IoU .068 / .075. Kept.
+* **Grammar:** 0 violations (dev and final).
+
+### Thresholds tuned again with everything on
+
+`tune.py --mode sep` on dev with the new models and new separated stems, shaping active and the grammar
+applied. It tunes onset/drum-class/chord/open/sustain thresholds and the motion weight; fret and shape
+biases and star power settings are not its job and were left. Drums, bass and Harmonix guitar came out
+identical to the GPU run's values. Only Neversoft guitar moved (onset .52 -> .60, chord .55 -> .65,
+motion 1.2 -> .7):
+
+| dev guitar Expert | onset F sep | lane sep | onset F true | lane true |
+|---|---|---|---|---|
+| GPU-tuned (shipped) | .818 | .227 | .873 | .258 |
+| tuned again | .815 | .232 | .865 | .262 |
+
+Onset F decides: the GPU run's `conventions.json` is shipped.
+
+### Dev: old shipped / GPU run without the cloud pieces (PC) / combined
+
+Separated stems are from the new separator in all three columns. X, H, M, E = difficulty; lane is exact
+pads for drums. The old and PC columns are the GPU machine's own evaluation.
+
+| part | F sep old/PC/comb | lane sep old/PC/comb | NPS sep PC/comb | sus sep PC/comb (official) | F true old/PC/comb | lane true old/PC/comb |
+|---|---|---|---|---|---|---|
+| drums X | .920 / .940 / .940 | .700 / .756 / .756 | .970 / .970 | - | .945 / .953 / .952 | .714 / .781 / .778 |
+| drums H | .890 / .899 / .899 | .665 / .712 / .712 | 1.013 / 1.013 | - | .904 / .910 / .906 | .674 / .732 / .729 |
+| drums M | .895 / .906 / .906 | .616 / .684 / .684 | 1.006 / 1.006 | - | .903 / .911 / .910 | .653 / .708 / .704 |
+| drums E | .877 / .893 / .893 | .703 / .746 / .749 | 1.027 / 1.027 | - | .887 / .900 / .898 | .715 / .752 / .755 |
+| bass X | .845 / .895 / .895 | .469 / .494 / .494 | 1.031 / 1.031 | .135 / .135 (.134) | .909 / .929 / .928 | .472 / .496 / .496 |
+| bass H | .817 / .850 / .850 | .450 / .488 / .488 | 1.113 / 1.113 | .153 / .153 (.157) | .859 / .877 / .876 | .460 / .486 / .486 |
+| bass M | .771 / .811 / .811 | .533 / .553 / .553 | 1.067 / 1.067 | .223 / .139 (.135) | .821 / .832 / .830 | .539 / .570 / .579 |
+| bass E | .750 / .773 / .773 | .608 / .610 / .610 | 1.081 / 1.081 | .278 / .148 (.115) | .791 / .797 / .797 | .608 / .631 / .632 |
+| guitar X | .777 / .816 / .818 | .184 / .227 / .227 | 1.044 / 1.059 | .147 / .143 (.148) | .860 / .873 / .873 | .235 / .258 / .258 |
+| guitar H | .732 / .757 / .757 | .196 / .232 / .230 | 1.110 / 1.113 | .168 / .164 (.175) | .799 / .809 / .808 | .245 / .253 / .253 |
+| guitar M | .691 / .721 / .720 | .240 / .298 / .297 | 1.191 / 1.186 | .221 / .172 (.168) | .752 / .764 / .765 | .301 / .329 / .329 |
+| guitar E | .652 / .678 / .673 | .402 / .449 / .442 | 1.147 / 1.135 | .287 / .202 (.179) | .706 / .716 / .715 | .439 / .468 / .465 |
+
+Beat F separated .895 / .899 / .899, downbeat F .711 / .694 / .694: downbeats on dev got slightly worse.
+
+### Final (run once with the shipped configuration)
+
+| part | sep F | sep lane | sep NPS | sep CoV diff | sep VPS diff | sep corr | sep sus (official) | true F | true lane | true NPS | true CoV diff | true corr | true sus |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| drums X | .950 | .731 | .970 | .012 | -.003 | .878 | - | .962 | .764 | .995 | .005 | .909 | - |
+| drums H | .918 | .722 | .983 | .009 | .001 | .812 | - | .926 | .743 | 1.008 | .003 | .826 | - |
+| drums M | .915 | .714 | 1.007 | .005 | .006 | .739 | - | .921 | .734 | 1.024 | .006 | .749 | - |
+| drums E | .889 | .721 | .999 | -.018 | .001 | .638 | - | .891 | .734 | 1.015 | -.026 | .636 | - |
+| bass X | .897 | .500 | 1.027 | -.018 | .017 | .829 | .146 (.137) | .932 | .533 | 1.020 | -.011 | .865 | .151 |
+| bass H | .851 | .491 | 1.098 | -.010 | .018 | .825 | .165 (.148) | .876 | .530 | 1.095 | -.004 | .852 | .170 |
+| bass M | .830 | .582 | 1.099 | -.033 | .008 | .773 | .121 (.134) | .851 | .612 | 1.096 | -.021 | .803 | .122 |
+| bass E | .766 | .657 | 1.126 | -.015 | .010 | .705 | .123 (.146) | .784 | .673 | 1.118 | -.006 | .753 | .125 |
+| guitar X | .849 | .267 | 1.053 | .003 | .009 | .743 | .139 (.136) | .896 | .308 | .998 | .007 | .876 | .145 |
+| guitar H | .785 | .262 | 1.090 | -.002 | .008 | .722 | .156 (.130) | .822 | .294 | 1.039 | .008 | .822 | .170 |
+| guitar M | .735 | .307 | 1.192 | -.004 | .033 | .656 | .149 (.155) | .783 | .343 | 1.157 | -.003 | .784 | .151 |
+| guitar E | .657 | .451 | 1.203 | .016 | .032 | .546 | .173 (.170) | .705 | .472 | 1.185 | .016 | .632 | .175 |
+
+Before, on the same set (old models, four-stem separator, same cloud pieces; the tables above):
+onset F separated drums .939/.910/.908/.881, bass .861/.825/.799/.726, guitar .810/.751/.695/.608;
+true drums .948/.914/.914/.880, bass .921/.863/.828/.748, guitar .888/.819/.774/.689. Expert lanes
+separated .676/.498/.228, now .731/.500/.267. Beat F .863 -> .880, downbeat F .732 -> .737. HOPO
+agreement: bass .899, guitar .843 (separated), equal to the natural rule.
+
+| star power, final separated | count ratio | beats (official) | IoU | hit | gain (official) | activations ratio |
+|---|---|---|---|---|---|---|
+| guitar | 1.07 | 5.6 (5.6) | .095 | .28 | .259 (.278) | 1.03 |
+| bass | 1.15 | 6.0 (6.3) | .098 | .30 | .247 (.257) | 1.14 |
+| drums | 1.12 | 4.3 (4.3) | .063 | .21 | .196 (.194) | 1.06 |
+
+Final has been looked at before (several times in the sections above), so it is no longer an untouched test.
+
+End to end on a 3.6 minute dev song (sum of its stems, the real six-stem model, 2 CPU cores): 193 s,
+of which separation 185 s; peak memory 2.5 GB; the written chart reads back identically.
