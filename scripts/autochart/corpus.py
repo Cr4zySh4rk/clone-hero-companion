@@ -14,7 +14,7 @@ Per song, under <cache>/corpus:
   <key>.lab.npz    expert notes of drums/bass/guitar (times and lane/flag bits)
   <key>.fret-<instrument>.npz   fret-network examples
   <key>.sepx.npy, .seps.npy, .seplv.npz, .sepfret-<instrument>.npz    the same from separated stems (--sep):
-                   guitar = Demucs "other", backing = its vocals
+                   guitar = Demucs "guitar" if there is one, else "other"; see gen_data.sep_roles
 """
 from __future__ import annotations
 
@@ -186,14 +186,11 @@ def build(song: dict) -> bool:
 
 # ---------------------------------------------------------------- separated variants
 
-SEP_SOURCE = {"drums": "drums", "bass": "bass", "guitar": "other", "backing": "vocals"}
-
-
 def separation_model(path: Path | None = None):
     """The app's Demucs model, on the GPU when CHC_AC_DEVICE=cuda."""
     from chcompanion.autochart import models, separate
     if path is None:
-        path = models.path() if models.is_present() else models.download()
+        path = models.available() or models.download()
     if G.DEVICE != "cuda":
         return separate.OnnxModel(path)
     import onnxruntime as ort
@@ -203,16 +200,18 @@ def separation_model(path: Path | None = None):
     model.session = ort.InferenceSession(str(path), providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
     if "CUDAExecutionProvider" not in model.session.get_providers():
         raise SystemExit("onnxruntime could not use CUDA (pip install onnxruntime-gpu, and check the CUDA DLLs)")
+    model.sources = separate.model_sources(model.session)
     return model
 
 
 def separated_audio(song: dict, model) -> dict:
-    """source -> audio: the stems already under <data>/sep, else made now from the song's mix."""
+    """role -> audio: from the stems already under <data>/sep, else made now from the song's mix."""
     from chcompanion.autochart import separate
     d = G.sep_dir(song)
     if d is not None:
-        return {s: decode_audio(d / f"{s}.opus") for s in SEP_SOURCE.values()}
-    return separate.separate_array(decode_audio(G.stem_groups(song["stems"])["mix"]), model)
+        return {r: decode_audio(files) for r, files in G.sep_files(d).items() if files}
+    stems = separate.separate_array(decode_audio(G.stem_groups(song["stems"])["mix"]), model)
+    return {role: sum(stems[n] for n in names) for role, names in G.sep_roles(stems).items()}
 
 
 def build_sep(song: dict, model) -> bool:
@@ -226,8 +225,8 @@ def build_sep(song: dict, model) -> bool:
     stems = separated_audio(song, model)
     rng = np.random.default_rng(int(hashlib.md5(key.encode()).hexdigest()[8:16], 16))
     mels, semis, levels = [], [], {}
-    for role, source in SEP_SOURCE.items():
-        audio = stems[source].mean(axis=0)
+    for role in ROLES:
+        audio = stems[role].mean(axis=0)
         level = levels[role] = F.loudness(audio)
         mel = quantise(F.logmel(audio, level))[:frames]
         mel = np.pad(mel, ((0, frames - len(mel)), (0, 0)))

@@ -216,7 +216,7 @@ class SongData:
             self.prob[inst] = pitched.onset_frames(inst, np.zeros(1), self.grid, mel,
                                                    self.z[f"{inst}.semi"].astype(np.float32))
             files = groups[inst] if mode == "true" else \
-                [G.sep_dir(song) / ("other.opus" if inst == "guitar" else "bass.opus")]
+                G.sep_files(G.sep_dir(song))[inst]
             self.audio[inst] = decode_audio(files).mean(axis=0).astype(np.float16)   # half the memory
 
     def generate(self, inst: str, params: dict | None = None, frets: bool = True) -> list:

@@ -14,7 +14,11 @@ App code: `chcompanion/autochart/separate.py` (decode, STFT, segmenting, inferen
 
 Until the asset exists, set `CHC_AUTOCHART_MODEL_URL=file:///path/to/htdemucs-v1-fp16.onnx`.
 
-A new export must get a new file name (and `MODEL_SHA256`/`MODEL_SIZE` in models.py).
+A new export must get a new file name (and its sha256 and size in `models.REGISTRY`).
+The stem names are stored in the file (`metadata_props["sources"]`); without them the app goes by the number of
+outputs (4 or 6). To switch to the six-stem model: publish `winkit/export6s.py`'s file, fill in the `htdemucs6s`
+entry and set `models.CURRENT`. People who already have the old model keep using it until the new one is
+downloaded (`models.available()`), which the app does not do on its own.
 
 ## Design of the export
 torch.stft/istft are not exported: the graph takes the segment and its spectrogram (numpy, same padding and

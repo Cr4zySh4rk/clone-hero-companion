@@ -180,6 +180,18 @@ def to_fp16(src: Path, dst: Path):
     onnx.save(model, str(dst))
 
 
+def set_sources(path: Path, sources):
+    """Record the stem names in the model file (read back by autochart.separate.model_sources)."""
+    import onnx
+    from onnx import helper
+
+    model = onnx.load(str(path))
+    props = {p.key: p.value for p in model.metadata_props}
+    props[sep.SOURCES_KEY] = ",".join(sources)
+    helper.set_model_props(model, props)
+    onnx.save(model, str(path))
+
+
 def to_int8(src: Path, dst: Path):
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
@@ -233,6 +245,7 @@ def main():
         to_int8(fp32, target)
     if target != fp32:
         fp32.unlink()
+    set_sources(target, sep.SOURCES)
     print(f"{target}\n  size   {target.stat().st_size}\n  sha256 {hashlib.sha256(target.read_bytes()).hexdigest()}")
     if args.check:
         check(model, target, args.check, args.start, args.seconds)

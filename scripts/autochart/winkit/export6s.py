@@ -33,6 +33,9 @@ def main() -> None:
     def load():
         model = get_model("htdemucs_6s").models[0]
         model.load_state_dict(state["model"])
+        assert tuple(model.sources) == sep.SOURCES_6 and model.cac
+        assert int(model.segment * model.samplerate) == sep.SEGMENT
+        assert (model.nfft, model.hop_length) == (sep.N_FFT, sep.HOP)
         torch.backends.mha.set_fastpath_enabled(False)
         return model.eval()
 
@@ -42,6 +45,7 @@ def main() -> None:
     E.export_fp32(load(), fp32)              # (patches that instance's attention layers)
     E.to_fp16(fp32, target)
     fp32.unlink()
+    E.set_sources(target, sep.SOURCES_6)     # before the size and sha256 below
 
     K.status(step="checking against torch")
     songs = sorted(p for p in (K.DATA / "external" / "dev").glob("*") if (p / "meta.json").exists())
@@ -54,7 +58,9 @@ def main() -> None:
     model = load()
     with torch.no_grad():
         want = apply_model(model, torch.from_numpy(x)[None], shifts=0, split=True, overlap=sep.OVERLAP)[0].numpy()
-    got = sep.apply_model(x, sep.OnnxModel(target), sources=len(model.sources))
+    onnx_model = sep.OnnxModel(target)
+    assert onnx_model.sources == tuple(model.sources), onnx_model.sources
+    got = sep.apply_model(x, onnx_model, sources=len(model.sources))
     result = {}
     for i, name in enumerate(model.sources):
         silent = float(np.mean(want[i] ** 2)) < 1e-5

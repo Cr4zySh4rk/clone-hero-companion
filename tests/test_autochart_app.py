@@ -76,7 +76,7 @@ class AppCase(unittest.TestCase):
                                                "CHC_NO_TELEMETRY": "1", "CHC_NO_POT": "1"}),
                   mock.patch.object(chcompanion, "BETA", self.beta),
                   mock.patch.object(generate, "generate", self.fake),
-                  mock.patch.object(models, "is_present", lambda verify=False: True)):
+                  mock.patch.object(models, "available", models.path)):
             p.start()
             self.addCleanup(p.stop)
         self.wav = root / "tone.wav"
@@ -347,8 +347,8 @@ class NewSongTests(AppCase):
         self.assertEqual(list(self.songs.iterdir()), [])
 
     def test_the_model_is_asked_for_once(self):
-        with mock.patch.object(models, "is_present", lambda verify=False: False):
-            self.assertEqual(service.start(self.c, self.body()), {"needModel": True, "size": models.MODEL_SIZE})
+        with mock.patch.object(models, "available", lambda: None):
+            self.assertEqual(service.start(self.c, self.body()), {"needModel": True, "size": models.current().size})
             self.assertEqual(self.c.jobs.jobs, {})
             with mock.patch.object(models, "download") as download:
                 job = self.do(self.body(downloadModel=True))

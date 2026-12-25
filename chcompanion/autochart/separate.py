@@ -1,4 +1,5 @@
-"""Music source separation (drums / bass / other / vocals) with HTDemucs running in ONNX Runtime.
+"""Music source separation with HTDemucs running in ONNX Runtime: drums / bass / other / vocals, or the
+six-stem model's drums / bass / other / vocals / guitar / piano. Which one is read from the model file.
 
 HTDemucs is Meta's demucs v4 (MIT licence). The exported graph (scripts/autochart/export_demucs.py) holds
 only the neural network: the STFT in front of it and the inverse STFT behind it are done here in numpy,
@@ -19,6 +20,8 @@ from ..process import run as run_process
 SR = 44100
 CHANNELS = 2
 SOURCES = ("drums", "bass", "other", "vocals")
+SOURCES_6 = SOURCES + ("guitar", "piano")        # htdemucs_6s order
+SOURCES_KEY = "sources"          # ONNX metadata_props entry: the stem names, comma-separated, in output order
 SEGMENT = 343980                 # 7.8 s, the length the model was trained on and was exported with
 OVERLAP = 0.25
 N_FFT = 4096
@@ -95,6 +98,28 @@ def unmagnitude(m: np.ndarray) -> np.ndarray:
     return z
 
 
+# ------------------------------------------------------------------ stem names
+def default_sources(count: int) -> tuple:
+    """The stem names of a model that doesn't list them, from its number of outputs."""
+    for names in (SOURCES, SOURCES_6):
+        if len(names) == count:
+            return names
+    raise SeparationError(f"The separation model has {count} outputs; expected 4 or 6")
+
+
+def model_sources(session) -> tuple | None:
+    """Stem names of a loaded ONNX Runtime session: its "sources" metadata, else from the output shape.
+    None when neither says (our exports have symbolic output shapes): then the first output decides."""
+    text = session.get_modelmeta().custom_metadata_map.get(SOURCES_KEY, "")
+    names = tuple(n.strip() for n in text.split(",") if n.strip())
+    if names:
+        return names
+    for out in session.get_outputs():          # freq and time are both (batch, stems, ...)
+        if len(out.shape) > 1 and isinstance(out.shape[1], int):
+            return default_sources(out.shape[1])
+    return None
+
+
 # ------------------------------------------------------------------ segmenting
 def _weights(segment: int) -> np.ndarray:
     w = np.concatenate([np.arange(1, segment // 2 + 1), np.arange(segment - segment // 2, 0, -1)])
@@ -112,12 +137,12 @@ def _padded_chunk(mix: np.ndarray, offset: int, length: int, segment: int) -> np
 
 
 def apply_model(mix: np.ndarray, model, progress=None, cancel: threading.Event | None = None,
-                segment: int = SEGMENT, overlap: float = OVERLAP, sources: int = len(SOURCES)) -> np.ndarray:
+                segment: int = SEGMENT, overlap: float = OVERLAP, sources: int | None = None) -> np.ndarray:
     """Run model((channels, segment)) -> (sources, channels, segment) over a whole song, overlap-added.
-    Returns (sources, channels, samples) float32."""
+    Returns (sources, channels, samples) float32. sources: checked against the model's output if given."""
     cancel = cancel or _cancel.current()
     channels, length = mix.shape
-    out = np.zeros((sources, channels, length), np.float32)
+    out = None                                  # sized by the model's first answer
     total = np.zeros(length, np.float32)
     weight = _weights(segment)
     stride = max(1, int((1 - overlap) * segment))
@@ -129,6 +154,10 @@ def apply_model(mix: np.ndarray, model, progress=None, cancel: threading.Event |
             raise _cancel.Cancelled()
         n = min(segment, length - offset)
         y = model(_padded_chunk(mix, offset, n, segment))
+        if out is None:
+            if sources is not None and len(y) != sources:
+                raise SeparationError(f"The separation model gave {len(y)} stems, expected {sources}")
+            out = np.zeros((len(y), channels, length), np.float32)
         trim = (segment - n) // 2
         out[..., offset:offset + n] += y[..., trim:trim + n] * weight[:n]
         total[offset:offset + n] += weight[:n]
@@ -141,7 +170,8 @@ def apply_model(mix: np.ndarray, model, progress=None, cancel: threading.Event |
 
 
 def separate_array(mix: np.ndarray, model, progress=None, cancel=None, **kw) -> dict[str, np.ndarray]:
-    """mix (2, n) at 44.1 kHz -> {source: (2, n)}. Normalises the song as demucs.separate does."""
+    """mix (2, n) at 44.1 kHz -> {source: (2, n)}. Normalises the song as demucs.separate does.
+    The names are model.sources, or the standard four or six by the number of outputs."""
     mix = np.asarray(mix, np.float32)
     if mix.ndim != 2 or mix.shape[0] != CHANNELS or not mix.shape[1]:
         raise SeparationError(f"expected audio shaped (2, n), got {mix.shape}")
@@ -151,12 +181,17 @@ def separate_array(mix: np.ndarray, model, progress=None, cancel=None, **kw) -> 
     out = apply_model((mix - mean) / std, model, progress, cancel, **kw)
     out *= std
     out += mean
-    return {name: out[i] for i, name in enumerate(SOURCES)}
+    names = getattr(model, "sources", None) or default_sources(len(out))
+    if len(names) != len(out):
+        raise SeparationError(f"The separation model names {len(names)} stems but gave {len(out)}")
+    return {name: out[i] for i, name in enumerate(names)}
 
 
 # ------------------------------------------------------------------ the ONNX model
 class OnnxModel:
-    """One exported segment model: call it with (2, SEGMENT) audio, get (4, 2, SEGMENT) back."""
+    """One exported segment model: call it with (2, SEGMENT) audio, get (stems, 2, SEGMENT) back."""
+
+    sources: tuple | None = None          # stem names; None: named by the number of outputs
 
     def __init__(self, path: str | os.PathLike, threads: int | None = None):
         try:
@@ -176,6 +211,7 @@ class OnnxModel:
             self.session = ort.InferenceSession(os.fspath(path), opts, providers=["CPUExecutionProvider"])
         except Exception as e:                            # noqa: BLE001 - ORT raises its own types
             raise SeparationError(f"Couldn't load the separation model {path}: {e}") from e
+        self.sources = model_sources(self.session)
 
     def __call__(self, segment: np.ndarray) -> np.ndarray:
         mag = magnitude(spec(segment))
@@ -249,7 +285,8 @@ def write_stems(stems: dict[str, np.ndarray], out_dir: str | os.PathLike, fmt: s
 
 def separate(audio, model_path: str | os.PathLike | None = None, progress=None,
              cancel: threading.Event | None = None, threads: int | None = None) -> dict[str, np.ndarray]:
-    """Split a song into drums, bass, other (guitars, keys, ...) and vocals.
+    """Split a song into the model's stems: drums, bass, other and vocals; the six-stem model also gives
+    guitar and piano (its "other" then holds neither).
 
     audio: a path, a list of stem paths to sum, or a (2, n) float array at 44.1 kHz.
     progress(fraction 0..1) is called after every segment. Setting `cancel` (or the current job's cancel
@@ -258,8 +295,8 @@ def separate(audio, model_path: str | os.PathLike | None = None, progress=None,
     """
     if model_path is None:
         from . import models
-        model_path = models.path()
-        if not models.is_present():
+        model_path = models.available()
+        if model_path is None:
             raise SeparationError("The separation model has not been downloaded yet")
     event = cancel or _cancel.current()
     with _cancel.bind(event):                       # also stops the ffmpeg runs

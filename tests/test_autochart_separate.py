@@ -20,6 +20,13 @@ from chcompanion.align import ffmpeg_path
 from chcompanion.autochart import models
 from chcompanion.autochart import separate as sep
 
+try:
+    import onnx
+    import onnxruntime
+    from onnx import TensorProto, helper
+except ImportError:
+    onnx = onnxruntime = None
+
 
 class StftTest(unittest.TestCase):
     def test_shape_matches_demucs(self):
@@ -141,6 +148,133 @@ class AudioFileTest(unittest.TestCase):
                 sep.decode_audio(Path(tmp) / "nothing.ogg")
 
 
+def fake_onnx(path, stems, metadata=None, static_shape=False):
+    """A tiny model with the export's inputs and outputs: stem i is the mix times i + 1. Its output shapes
+    are symbolic, as the real exports' are, unless static_shape."""
+    def const(name, values, dims):
+        return helper.make_tensor(name, TensorProto.FLOAT if dims is None else TensorProto.INT64,
+                                  [len(values)] if dims is None else dims, values)
+
+    gains = helper.make_tensor("gains", TensorProto.FLOAT, [1, stems, 1, 1], [i + 1.0 for i in range(stems)])
+    zeros = helper.make_tensor("zeros", TensorProto.FLOAT, [1, stems, 1, 1, 1], [0.0] * stems)
+    nodes = [helper.make_node("Unsqueeze", ["mix", "axis"], ["mix1"]),
+             helper.make_node("Mul", ["mix1", "gains"], ["time"]),
+             helper.make_node("Unsqueeze", ["mag", "axis"], ["mag1"]),
+             helper.make_node("Mul", ["mag1", "zeros"], ["freq"])]
+    info = lambda name, shape: helper.make_tensor_value_info(name, TensorProto.FLOAT, shape)
+    shapes = {"freq": [1, stems, 4, 2048, 336], "time": [1, stems, 2, sep.SEGMENT]}
+    outputs = [info(n, s if static_shape else [f"{n}{i}" for i in range(len(s))]) for n, s in shapes.items()]
+    graph = helper.make_graph(nodes, "fake", [info("mix", [1, 2, sep.SEGMENT]), info("mag", [1, 4, 2048, 336])],
+                              outputs, [gains, zeros, const("axis", [1], [1])])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+    model.ir_version = 8
+    if metadata:
+        helper.set_model_props(model, {"sources": metadata})
+    onnx.save(model, str(path))
+    return path
+
+
+@unittest.skipUnless(onnx and onnxruntime, "needs onnx and onnxruntime")
+class OnnxStemsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "model.onnx"
+        x = (np.random.default_rng(5).standard_normal((2, 5000)) * 0.1).astype(np.float32)
+        self.x = x - x.mean()
+
+    def check(self, names, **kw):
+        out = sep.separate(self.x, fake_onnx(self.path, len(names), **kw))
+        self.assertEqual(tuple(out), names)
+        for i, name in enumerate(names):
+            np.testing.assert_allclose(out[name], self.x * (i + 1), atol=1e-4, err_msg=name)
+
+    def test_four_and_six_stems(self):
+        for names in (sep.SOURCES, sep.SOURCES_6):
+            with self.subTest(stems=len(names)):
+                self.check(names)                                        # like the published model
+                self.check(names, static_shape=True)
+                self.check(names, metadata=",".join(names))
+
+    def test_metadata_wins(self):
+        self.check(("a", "b", "c", "d"), metadata="a,b,c,d")
+
+    def test_the_exporters_metadata_is_read_back(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "autochart"))
+        self.addCleanup(sys.path.pop, 0)
+        import export_demucs
+        export_demucs.set_sources(fake_onnx(self.path, 6), sep.SOURCES_6)
+        self.assertEqual(sep.OnnxModel(self.path).sources, sep.SOURCES_6)
+
+    def test_stem_count_mismatches(self):
+        for stems, kw in ((5, {}), (5, {"static_shape": True}), (6, {"metadata": "drums,bass"})):
+            with self.subTest(stems=stems, **kw), self.assertRaises(sep.SeparationError):
+                sep.separate(self.x, fake_onnx(self.path, stems, **kw))
+
+
+class RegistryTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        old = models.REGISTRY["htdemucs"]._replace(size=3)
+        new = models.REGISTRY["htdemucs6s"]._replace(size=4)
+        for p in (mock.patch.object(models, "config_dir", lambda: Path(tmp.name)),
+                  mock.patch.dict(models.REGISTRY, {"htdemucs": old, "htdemucs6s": new})):
+            p.start()
+            self.addCleanup(p.stop)
+        models.model_dir().mkdir()
+        self.old, self.new = old, new
+
+    def test_default_and_sources(self):
+        self.assertEqual(models.CURRENT, "htdemucs")
+        self.assertEqual(models.path().name, "htdemucs-v1-fp16.onnx")
+        self.assertEqual(self.old.sources, sep.SOURCES)
+        self.assertEqual(self.new.sources, sep.SOURCES_6)
+
+    def test_old_model_keeps_working_until_the_new_one_is_there(self):
+        with mock.patch.object(models, "CURRENT", "htdemucs6s"):
+            self.assertEqual(models.path().name, self.new.name)
+            self.assertIsNone(models.available())
+            models.path(self.old).write_bytes(b"old")
+            self.assertFalse(models.is_present())
+            self.assertEqual(models.available(), models.path(self.old))
+            models.path().write_bytes(b"new!")
+            self.assertEqual(models.available(), models.path())
+
+    def test_unpublished_model_is_a_clear_error(self):
+        with mock.patch.dict(models.REGISTRY, {"htdemucs6s": self.new._replace(size=0)}), \
+                mock.patch.object(models, "CURRENT", "htdemucs6s"):
+            with self.assertRaisesRegex(models.ModelError, "not been published"):
+                models.download()
+
+
+class CorpusLayoutTest(unittest.TestCase):
+    """data/sep folders: the kit's four files, or with a real guitar.opus."""
+
+    def test_roles(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "autochart"))
+        self.addCleanup(sys.path.pop, 0)
+        import gen_data as G
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            touch = lambda *names: [(d / f"{n}.opus").write_bytes(b"") for n in names]
+            roles = lambda: {r: [p.stem for p in f] for r, f in G.sep_files(d).items()}
+            touch("drums", "bass", "other", "vocals")
+            (d / "done").write_text("{}")
+            self.assertEqual(roles(), {"drums": ["drums"], "bass": ["bass"], "guitar": ["other"],
+                                       "backing": ["vocals"]})
+            touch("guitar", "piano")
+            self.assertEqual(roles(), {"drums": ["drums"], "bass": ["bass"], "guitar": ["guitar"],
+                                       "backing": ["vocals", "other", "piano"]})
+            (d / "other.opus").unlink()
+            (d / "sep").mkdir()
+            d.joinpath("sep", "x").mkdir()
+            for name in ("done", "guitar.opus"):
+                (d / "sep" / "x" / name).write_bytes(b"")
+            with mock.patch.object(G, "DATA", d):
+                self.assertEqual(G.sep_dir({"key": "x"}), d / "sep" / "x")
+
+
 DATA = bytes(range(256)) * 4000
 
 
@@ -171,14 +305,14 @@ class DownloadTest(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         url = f"http://127.0.0.1:{self.server.server_port}/model.onnx"
+        fake = models.current()._replace(size=len(DATA), sha256=hashlib.sha256(DATA).hexdigest())
         for p in (mock.patch.object(models, "config_dir", lambda: Path(self.tmp.name)),
-                  mock.patch.object(models, "MODEL_SIZE", len(DATA)),
-                  mock.patch.object(models, "MODEL_SHA256", hashlib.sha256(DATA).hexdigest()),
+                  mock.patch.dict(models.REGISTRY, {models.CURRENT: fake}),
                   mock.patch.dict(os.environ, {"CHC_AUTOCHART_MODEL_URL": url,
                                                "no_proxy": "127.0.0.1", "NO_PROXY": "127.0.0.1"})):
             p.start()
             self.addCleanup(p.stop)
-        self.part = models.path().with_name(models.MODEL_NAME + ".part")
+        self.part = models.path().with_name(models.current().name + ".part")
 
     def tearDown(self):
         self.server.shutdown()

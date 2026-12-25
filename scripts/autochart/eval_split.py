@@ -47,7 +47,7 @@ def main():
         refs = {"lead": d.chart.parts.get(("guitar", "expert"), []), "rhythm": read_rhythm(song["folder"])}
         if not all(refs.values()):
             continue
-        stem = decode_audio(G.sep_dir(song) / "other.opus" if mode == "sep"
+        stem = decode_audio(G.sep_files(G.sep_dir(song))["guitar"] if mode == "sep"
                             else G.stem_groups(song["stems"])["guitar"])
         both = guitarsplit.parts(stem, d.grid, song["style"])
         single = pitched.transcribe("guitar", stem, d.grid, song["style"])

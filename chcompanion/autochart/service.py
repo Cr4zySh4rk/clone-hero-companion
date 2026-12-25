@@ -386,9 +386,9 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
 
 def start(c, body: dict) -> dict:
     opts, title, separates = _options(c, body)
-    if separates and not models.is_present():
+    if separates and models.available() is None:
         if not body.get("downloadModel"):
-            return {"needModel": True, "size": models.MODEL_SIZE}
+            return {"needModel": True, "size": models.current().size}
     opts["separates"] = separates
     # song_id (in place only): the job waits while that song is being played, like every job that changes a song
     job = Job("autochart", _("ac.job_title", name=title), options=opts, priority=PRIO_USER,
@@ -425,7 +425,7 @@ def handle(h, method: str, path: str, q: dict, body: dict) -> bool:
     route = path[len("/api/autochart/"):]
     try:
         if route == "status" and method == "GET":
-            out = {"model": models.is_present(), "modelSize": models.MODEL_SIZE}
+            out = {"model": models.available() is not None, "modelSize": models.current().size}
         elif route.startswith("song/") and method == "GET":
             song = c.libmgr.get(route[5:])
             if song is None:
@@ -482,7 +482,7 @@ def _generate(progress, separates: bool, **kw):
 
 
 def _ensure_model(progress) -> None:
-    if models.is_present():
+    if models.available() is not None:
         return
     last = [-1]
 

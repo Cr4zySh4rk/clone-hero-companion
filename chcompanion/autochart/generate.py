@@ -116,7 +116,8 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
 
     audio: path / list of paths / (2, n) array of the whole song. stems: {"drums", "bass",
     "guitar" or "other": path(s) or array}; instruments without a stem are separated from ``audio``
-    (or from the sum of the stems). progress(fraction, message). The result's ``rhythm`` attribute
+    (or from the sum of the stems). "other" is taken as the guitar only when there is no "guitar"; any
+    further stems ("vocals", "piano") are not charted. progress(fraction, message). The result's ``rhythm`` attribute
     holds {difficulty: notes} of a second guitar when ``split_guitar`` is set.
     """
     if style not in STYLES:
@@ -136,7 +137,9 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
 
     with _cancel.bind(event):
         step(0.0, "Reading audio")
-        given = {("guitar" if k == "other" else k): _load(v) for k, v in (stems or {}).items()}
+        given = {k: _load(v) for k, v in (stems or {}).items()}
+        if "other" in given and "guitar" not in given:
+            given["guitar"] = given.pop("other")
         mix = _load(audio) if audio is not None else None
         missing = [i for i in instruments if i not in given]
         if missing:
@@ -148,7 +151,8 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
             out = separate(mix, separation_model, cancel=event,
                            progress=lambda f: step(0.02 + 0.7 * f, "Separating instruments"))
             for inst in missing:
-                given[inst] = out["other" if inst == "guitar" else inst]
+                # a six-stem model has a guitar stem; with four, the guitar is in "other"
+                given[inst] = out["other" if inst == "guitar" and "guitar" not in out else inst]
         if mix is None:
             length = max(a.shape[1] for a in given.values())
             mix = sum(np.pad(a, ((0, 0), (0, length - a.shape[1]))) for a in given.values())

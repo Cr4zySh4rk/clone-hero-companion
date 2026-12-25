@@ -19,7 +19,7 @@ from chcompanion.autochart import reduce as R  # noqa: E402
 
 def sep_dir(song: dict):
     d = K.DATA / sep_name / song["key"]
-    return d if (d / "done").exists() and (d / "other.opus").exists() else None
+    return d if (d / "done").exists() and ((d / "guitar.opus").exists() or (d / "other.opus").exists()) else None
 
 
 G.sep_dir = sep_dir

@@ -142,7 +142,7 @@ def stems_of(folder) -> list:
 def done(dest, mid: str) -> bool:
     try:
         return json.loads((dest / "done").read_text(encoding="utf-8"))["model"] == mid and \
-            (dest / "other.opus").exists()
+            ((dest / "guitar.opus").exists() or (dest / "other.opus").exists())
     except (OSError, ValueError, KeyError):
         return False
 

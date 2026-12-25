@@ -15,7 +15,7 @@ except ImportError:                                      # pragma: no cover
     np = None
 
 if np is not None:
-    from chcompanion.autochart import beats, chartio, drums, features as F, generate, grid, guitarsplit, net, pitched
+    from chcompanion.autochart import beats, chartio, drums, features as F, generate, grid, guitarsplit, net, pitched, separate
     from chcompanion.autochart.chartio import Chart, Note
     from chcompanion import cancel as cancel_mod
 
@@ -216,6 +216,24 @@ class PipelineTests(NoModels):
         self.assertEqual(chart.tempos, old.tempos)
         ticks = [n.tick for n in chart.parts[("drums", "expert")]]
         self.assertTrue(all(t % 120 == 0 for t in ticks), ticks[:8])
+
+    def test_guitar_stem_choice(self):
+        x = {n: np.full((2, SR), i / 10, np.float32) for i, n in enumerate(separate.SOURCES_6, 1)}
+        used = []
+
+        def transcribe(inst, audio, grid, style):
+            used.append(float(audio[0, 0]))
+            return []
+
+        four = {n: x[n] for n in separate.SOURCES}
+        with mock.patch.object(pitched, "transcribe", transcribe):
+            for out, want in ((x, "guitar"), (four, "other")):
+                with mock.patch.object(separate, "separate", lambda *a, **k: out):      # separated
+                    generate.generate(audio=x["drums"], instruments=("guitar",))
+                self.assertEqual(used.pop(), float(x[want][0, 0]), want)
+            for given, want in ((x, "guitar"), (dict(reversed(x.items())), "guitar"), (four, "other")):
+                generate.generate(stems=given, instruments=("guitar",))                 # given as stems
+                self.assertEqual(used.pop(), float(x[want][0, 0]), want)
 
     def test_stem_folders(self):
         for name in ("drums_1.flac", "drums_2.m4a", "rhythm.ogg", "guitar.opus", "song.ogg", "notes.chart"):

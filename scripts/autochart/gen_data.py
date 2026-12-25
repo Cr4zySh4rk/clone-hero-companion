@@ -118,7 +118,21 @@ def stem_groups(stems: Path) -> dict:
 
 def sep_dir(song: dict) -> Path | None:
     d = DATA / "sep" / song["key"]
-    return d if (d / "done").exists() and (d / "other.opus").exists() else None
+    return d if (d / "done").exists() and ((d / "guitar.opus").exists() or (d / "other.opus").exists()) else None
+
+
+def sep_roles(names) -> dict:
+    """role -> the separated stems that make it up. With a real guitar stem everything else is backing;
+    without one, "other" is what the guitar is charted from."""
+    guitar = "guitar" if "guitar" in names else "other"
+    rest = ("vocals", "other", "piano") if guitar == "guitar" else ("vocals",)
+    return {"drums": ["drums"], "bass": ["bass"], "guitar": [guitar], "backing": [n for n in rest if n in names]}
+
+
+def sep_files(d: Path) -> dict:
+    """role -> files of a data/sep folder."""
+    roles = sep_roles({p.stem for p in d.glob("*.opus")})
+    return {role: [d / f"{n}.opus" for n in names] for role, names in roles.items()}
 
 
 def _feat(audio: np.ndarray, semi: bool) -> dict:
@@ -137,11 +151,10 @@ def song_features(song: dict, separated: bool = False) -> dict | None:
         d = sep_dir(song)
         if d is None:
             return None
-        stems = {r: decode_audio(d / f"{r}.opus") for r in ("drums", "bass", "other", "vocals")}
+        stems = {r: decode_audio(files) for r, files in sep_files(d).items() if files}
         n = min(a.shape[1] for a in stems.values())
         stems = {r: a[:, :n] for r, a in stems.items()}
-        audio = {"drums": stems["drums"], "bass": stems["bass"], "guitar": stems["other"],
-                 "mix": sum(stems.values())}
+        audio = {**{r: stems[r] for r in ("drums", "bass", "guitar")}, "mix": sum(stems.values())}
     else:
         groups = stem_groups(song["stems"])
         if "drums" not in groups and "guitar" not in groups:
