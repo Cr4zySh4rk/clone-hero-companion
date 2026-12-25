@@ -202,6 +202,9 @@ def summarise(charts) -> dict:
 # ---------------------------------------------------------------- shaping
 
 GAIN_LIMITS = (0.6, 1.6)
+# beta for stems separated from a mix (tuned on the separated dev set; on true stems it did not help):
+# separation blurs the guitar's busy and quiet passages together and leaves gaps in the bass
+SEPARATED_BETA = {"guitar": 0.25, "bass": -0.3}
 
 
 def activity_gain(curve: np.ndarray, threshold: float, frame_beats: np.ndarray, beta: float,

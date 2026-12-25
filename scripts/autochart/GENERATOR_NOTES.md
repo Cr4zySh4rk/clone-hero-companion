@@ -388,3 +388,52 @@ be dropped by deleting `models/hopo.json` (the natural rule is then used).
   generated Expert.
 * No tap notes. Adding missing difficulties to an existing chart (service) gets the grammar and sustain
   limit, but no HOPO forcing.
+
+### Separated stems (a user's MP3): shaping, then the full evaluation
+
+Demucs stems of the test mixes, beats from the mix.
+
+**Shaping sweep (sep dev).** beta -0.3..+0.4, windows of 1, 2 and 4 bars, per instrument.
+
+| instrument | beta (2 bars) | onset F | lane | CoV error per song | NPS-curve corr | kept |
+|---|---|---|---|---|---|---|
+| guitar | 0 -> +0.25 | .7894 -> .7911 | .1894 -> .1877 | .079 -> .068 | .664 -> .675 | yes |
+| bass | 0 -> -0.3 | .8475 -> .8471 | .4660 -> .4666 | .084 -> .079 | .806 -> .804 | yes |
+| drums | any | no gain (F falls) | | | | no |
+
+Window length made no useful difference. On true stems the same settings do not help (D2), so
+`density.SEPARATED_BETA` applies only to stems the generator separated itself (`eval_generate.py --mode
+sep` does the same). Stems the user supplies are not shaped.
+
+**Results** (`eval_generate.py {dev,final} --mode sep --chain`; final run once). Lane is exact pads for drums.
+
+| part | dev F | dev lane | dev NPS | dev CoV diff | dev sus (gen/official) | final F | final lane | final NPS | final CoV diff | final VPS diff | final corr | final sus | final F, true stems |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| drums X | .922 | .706 | 0.95 | +.009 | - | .939 | .676 | 0.95 | +.016 | +.011 | .864 | - | .948 |
+| drums H | .891 | .669 | 1.00 | +.006 | - | .910 | .680 | 0.97 | +.018 | +.011 | .807 | - | .914 |
+| drums M | .897 | .623 | 0.98 | +.006 | - | .908 | .674 | 0.97 | +.011 | +.014 | .738 | - | .914 |
+| drums E | .879 | .716 | 1.01 | -.004 | - | .881 | .699 | 0.97 | -.014 | +.011 | .612 | - | .880 |
+| bass X | .847 | .466 | 0.98 | +.042 | .147/.134 | .861 | .498 | 1.00 | -.028 | +.018 | .793 | .175/.137 | .921 |
+| bass H | .818 | .454 | 1.04 | +.040 | .167/.157 | .825 | .481 | 1.07 | -.017 | +.021 | .806 | .195/.148 | .863 |
+| bass M | .772 | .528 | 1.02 | +.029 | .150/.135 | .799 | .568 | 1.09 | -.032 | +.011 | .754 | .147/.134 | .828 |
+| bass E | .746 | .609 | 1.05 | +.050 | .161/.115 | .726 | .623 | 1.13 | -.012 | +.013 | .705 | .152/.146 | .748 |
+| guitar X | .792 | .188 | 1.03 | -.023 | .139/.148 | .810 | .228 | 1.00 | -.002 | -.014 | .700 | .149/.136 | .888 |
+| guitar H | .737 | .200 | 1.10 | -.035 | .163/.175 | .751 | .217 | 1.08 | -.015 | -.002 | .659 | .166/.130 | .819 |
+| guitar M | .695 | .243 | 1.18 | -.009 | .169/.168 | .695 | .265 | 1.19 | -.016 | +.028 | .621 | .161/.155 | .774 |
+| guitar E | .655 | .406 | 1.16 | +.006 | .199/.179 | .608 | .430 | 1.22 | -.003 | +.031 | .494 | .190/.170 | .689 |
+
+Grammar violations: 0 in the raw generated Expert (102k notes on final) and 0 in the output (304k).
+HOPO agreement equals the natural rule's on every part.
+
+**Star power on generated Expert** (count, activation ratios: ours / official; other pairs ours (official)).
+
+| set | instrument | count ratio | beats | IoU | hit | gain | activations ratio |
+|---|---|---|---|---|---|---|---|
+| dev sep | guitar / bass / drums | 1.07 / 1.04 / 1.05 | 5.8 (5.9) / 6.3 (6.0) / 4.2 (4.5) | .081 / .088 / .067 | .26 / .26 / .23 | .257 (.287) / .258 (.260) / .203 (.205) | 1.04 / 1.06 / 0.97 |
+| dev true | guitar / bass / drums | 1.07 / 1.04 / 1.03 | 6.1 (5.9) / 6.2 (6.0) / 4.3 (4.5) | .077 / .083 / .076 | .25 / .27 / .24 | .272 (.287) / .249 (.260) / .197 (.205) | 1.06 / 1.06 / 0.96 |
+| final sep | guitar / bass / drums | 1.12 / 1.19 / 1.17 | 5.6 (5.6) / 6.0 (6.3) / 4.3 (4.3) | .097 / .092 / .072 | .28 / .28 / .23 | .260 (.278) / .258 (.257) / .200 (.194) | 1.14 / 1.17 / 1.10 |
+| final true | guitar / bass / drums | 1.12 / 1.19 / 1.15 | 5.9 (5.6) / 6.1 (6.3) / 4.3 (4.3) | .100 / .084 / .081 | .31 / .28 / .24 | .260 (.278) / .254 (.257) / .194 (.194) | 1.07 / 1.19 / 1.01 |
+
+Notes: bass was spikier than official on dev (CoV +.042 after shaping) but flatter on final (-.028), so
+the bass setting may not carry over; final was not run unshaped. Separation costs little on drums, about
+.04-.06 onset F on bass and .07-.08 on guitar (Easy/Medium guitar included).

@@ -123,3 +123,21 @@ def test_activity_gain():
     flat = density.activity_gain(curve, 0.5, beats, -0.3)
     assert flat[2400] < 1 < flat[800]
     assert gain.min() >= density.GAIN_LIMITS[0] and gain.max() <= density.GAIN_LIMITS[1]
+
+
+def test_only_separated_stems_are_shaped(monkeypatch):
+    from chcompanion.autochart import beats, drums, generate, pitched, separate
+    seen = {}
+
+    def transcribe(inst, audio, grid, style, params=None):
+        seen[inst] = params
+        return []
+
+    silence = np.zeros((2, 44100 * 4), np.float32)
+    monkeypatch.setattr(pitched, "transcribe", transcribe)
+    monkeypatch.setattr(drums, "transcribe", lambda *a: [])
+    monkeypatch.setattr(beats, "analyse", lambda mix: beats.BeatGrid(np.arange(8) * 0.5))
+    monkeypatch.setattr(separate, "separate", lambda mix, *a, **k: {"bass": mix, "other": mix, "drums": mix})
+    generate.generate(audio=silence, stems={"guitar": silence}, instruments=("guitar", "bass"))
+    assert seen["guitar"] is None
+    assert seen["bass"] == {"shape_beta": density.SEPARATED_BETA["bass"]}

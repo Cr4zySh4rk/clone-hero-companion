@@ -302,9 +302,9 @@ def notes_from_events(instrument: str, audio: np.ndarray, ev: dict, style: str =
 
 
 def transcribe(instrument: str, audio: np.ndarray, grid: BeatGrid, style: str = "harmonix",
-               prob: np.ndarray | None = None) -> list:
+               prob: np.ndarray | None = None, params: dict | None = None) -> list:
     """Expert notes of ``instrument`` ("bass" or "guitar") from its stem."""
     if instrument not in PITCH_RANGE:
         raise ValueError(f"not a five-fret instrument: {instrument!r}")
     prob = onset_frames(instrument, audio, grid) if prob is None else prob
-    return notes_from_events(instrument, audio, events(prob, grid, instrument, style), style)
+    return notes_from_events(instrument, audio, events(prob, grid, instrument, style, params), style)

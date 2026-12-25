@@ -221,7 +221,7 @@ class PipelineTests(NoModels):
         x = {n: np.full((2, SR), i / 10, np.float32) for i, n in enumerate(separate.SOURCES_6, 1)}
         used = []
 
-        def transcribe(inst, audio, grid, style):
+        def transcribe(inst, audio, grid, style, params=None):
             used.append(float(audio[0, 0]))
             return []
 

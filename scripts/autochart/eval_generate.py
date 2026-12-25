@@ -176,6 +176,12 @@ def hopo_row(c: Counter) -> dict:
     return {"hopo_agree": c["ok"] / max(c["n"], 1), "hopo_agree_natural": c["natural_ok"] / max(c["n"], 1)}
 
 
+def count_violations(c: Counter, key: str, notes: list, inst: str, diff: str, style: str):
+    """Grammar rules broken by a part, under ``key``."""
+    c[key] += sum(grammar.violations(notes, inst, diff, style, 192).values())
+    c[key + "_notes"] += len(notes)
+
+
 def songs_of(split: str) -> list:
     if split in ("train", "held"):
         return [s for s in G.library_songs() if s["split"] == split]
@@ -187,7 +193,7 @@ class SongData:
 
     def __init__(self, song: dict, mode: str, instruments: list, oracle: bool = False):
         self.song, self.ok = song, False
-        separated = mode == "sep"
+        separated = self.separated = mode == "sep"
         path = G.cache_path(song, separated)
         # cached features if there are any; otherwise made in memory (nothing is written: disk is small)
         self.z = dict(np.load(path)) if path.exists() else G.song_features(song, separated)
@@ -223,6 +229,8 @@ class SongData:
         style = self.song["style"]
         if inst == "drums":
             return drums.decode(self.prob[inst], self.grid, style, params)
+        if getattr(self, "separated", False):      # as generate() does for stems it separated itself
+            params = {"shape_beta": density.SEPARATED_BETA[inst], **(params or {})}
         ev = pitched.events(self.prob[inst], self.grid, inst, style, params)
         if not frets:
             return [chartio.Note(int(t), int(l), (0, 1) if ch else (0,))
@@ -239,7 +247,7 @@ class SongData:
 
 
 def chain(d: "SongData", inst: str, expert: list, total: dict, dens: dict | None = None,
-          hopos: dict | None = None):
+          hopos: dict | None = None, viols: Counter | None = None):
     """audio -> Expert -> reduce, each lower difficulty against the official one; and, as the yardstick,
     the reducer fed the official Expert."""
     style = d.song["style"]
@@ -257,6 +265,8 @@ def chain(d: "SongData", inst: str, expert: list, total: dict, dens: dict | None
         if dens is not None:
             for key in (f"{style}/{inst}-{diff}", f"all/{inst}-{diff}"):
                 score_density(dens[key], d, gen, ref)
+        if viols is not None and diff != "expert":
+            count_violations(viols, "output", gen, inst, diff, style)
         if hopos is not None:
             score_hopo(hopos[f"all/{inst}-{diff}"], d, inst, gen, ref, diff)
         if inst != "drums":
@@ -279,6 +289,7 @@ def evaluate(split: str, mode: str, instruments: list, oracle: bool = False, per
     levels = defaultdict(Counter)
     dens = defaultdict(list)
     hopos = defaultdict(Counter)
+    viols = Counter()
     for song in songs or songs_of(split):
         d = SongData(song, mode, instruments, oracle)
         if not d.ok:
@@ -292,7 +303,10 @@ def evaluate(split: str, mode: str, instruments: list, oracle: bool = False, per
             if inst not in d.prob:
                 continue
             c = Counter()
-            expert = grammar.clean(d.generate(inst), inst, "expert", song["style"])
+            raw = d.generate(inst)
+            count_violations(viols, "raw_expert", raw, inst, "expert", song["style"])
+            expert = grammar.clean(raw, inst, "expert", song["style"])
+            count_violations(viols, "output", expert, inst, "expert", song["style"])
             d.score(inst, expert, c)
             starpower.eval_hook(d, inst, expert)      # pooled report printed on exit
             ref = d.chart.parts[(inst, "expert")]
@@ -300,7 +314,7 @@ def evaluate(split: str, mode: str, instruments: list, oracle: bool = False, per
             score_density(dens[f"all/{inst}"], d, expert, ref)
             score_hopo(hopos[f"all/{inst}"], d, inst, expert, ref, "expert")
             if chained:
-                chain(d, inst, expert, levels, dens, hopos)
+                chain(d, inst, expert, levels, dens, hopos, viols)
             total[(song["style"], inst)].update(c)
             total[("all", inst)].update(c)
             total[("songs", inst)]["n"] += 1
@@ -322,6 +336,7 @@ def evaluate(split: str, mode: str, instruments: list, oracle: bool = False, per
     for key, c in hopos.items():
         if key in out and c["n"]:
             out[key] |= hopo_row(c)
+    out["violations"] = dict(viols)
     return out | {"songs": {inst: c["n"] for (style, inst), c in total.items() if style == "songs"}}
 
 

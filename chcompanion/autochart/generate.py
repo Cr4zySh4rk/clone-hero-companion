@@ -17,7 +17,7 @@ import numpy as np
 
 from .. import cancel as _cancel
 from . import beats as _beats
-from . import chartio, drums, features as F, grammar, hopo, pitched, reduce, starpower
+from . import chartio, density, drums, features as F, grammar, hopo, pitched, reduce, starpower
 from .chartio import CHART_RESOLUTION, DIFFICULTIES, INSTRUMENTS, Chart, Note
 from .conventions import convention
 from .separate import decode_audio
@@ -179,7 +179,8 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
                 both = guitarsplit.parts(given[inst], grid, style)
                 expert[inst], rhythm = both["lead"], both["rhythm"]
             else:
-                expert[inst] = pitched.transcribe(inst, given[inst], grid, style)
+                shaping = {"shape_beta": density.SEPARATED_BETA[inst]} if inst in missing else None
+                expert[inst] = pitched.transcribe(inst, given[inst], grid, style, params=shaping)
 
         step(0.95, "Making easier difficulties")
         lower = [d for d in DIFFICULTIES[:3] if d in difficulties]
