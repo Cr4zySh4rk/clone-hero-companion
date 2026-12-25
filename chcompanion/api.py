@@ -11,8 +11,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import chcompanion
+
 from . import hwvideo, telemetry, terms, ytupdate
-from . import __version__, youtube
+from . import DISPLAY_VERSION, PRODUCT_NAME, __version__, brand, youtube
 from .jobs import Job, PRIO_BATCH, PRIO_USER
 from .libmgr import find_game, launch_game, reveal, song_id
 from .library import norm_key
@@ -32,6 +34,13 @@ def handle(h, method: str, path: str, query: dict, body: dict) -> bool:
     c = h.companion
     lm = c.libmgr
     q = {k: v[-1] for k, v in query.items()}
+
+    # ---------------------------------------------------------------- auto-chart (beta builds only)
+    if path.startswith("/api/autochart/"):
+        if not chcompanion.BETA:
+            return False
+        from .autochart import service
+        return service.handle(h, method, path, q, body)
 
     # ---------------------------------------------------------------- library
     if path == "/api/library" and method == "GET":
@@ -139,8 +148,10 @@ def handle(h, method: str, path: str, query: dict, body: dict) -> bool:
     if path == "/api/jobs/cancel" and method == "POST":
         if "id" in body and not body["id"]:     # a per-job cancel without an id must never mean "all"
             return _json(h, {"ok": False}) or True
+        job = c.jobs.jobs.get(body.get("id"))
         c.jobs.cancel(body.get("id"), body.get("kind"))
-        telemetry.event("job_cancel")
+        if not job or job.kind != "autochart":       # auto-charting reports no statistics
+            telemetry.event("job_cancel")
         return _json(h, {"ok": True}) or True
     if path == "/api/jobs/retry" and method == "POST":
         c.jobs.retry_failed()
@@ -431,7 +442,8 @@ def handle(h, method: str, path: str, query: dict, body: dict) -> bool:
         game = find_game(c.data_dir, c.settings().get("game_path"))
         return _json(h, {"settings": c.settings(), "dataDir": str(c.data_dir),
                          "songDirs": [str(r) for r in c.library.roots], "game": str(game) if game else None,
-                         "version": __version__, "ytdlp": _ytdlp_version(),
+                         "version": DISPLAY_VERSION, "name": PRODUCT_NAME, "beta": chcompanion.BETA,
+                         "ytdlp": _ytdlp_version(),
                          "jsRuntime": _js_label(), "jsHelp": youtube.JS_HELP,
                          "ejs": youtube.ejs_status(), "ffmpeg": bool(ffmpeg_path()),
                          "videoPath": hwvideo.describe() if ffmpeg_path() else "",
@@ -771,9 +783,9 @@ def _auth_callback(h, c, q: dict):
         except Exception as e:
             msg = str(msg_of(e))
     if ok:
-        page = _CB_PAGE.replace("@TITLE@", str(_("auth.title_ok"))).replace("@MSG@", str(_("auth.close_tab")))
+        page = brand(_CB_PAGE).replace("@TITLE@", str(_("auth.title_ok"))).replace("@MSG@", str(_("auth.close_tab")))
     else:
-        page = _CB_PAGE.replace("@TITLE@", str(_("auth.title_fail"))).replace(
+        page = brand(_CB_PAGE).replace("@TITLE@", str(_("auth.title_fail"))).replace(
             "@MSG@", html.escape(msg) + " " + html.escape(str(_("auth.close_retry"))))
     page = page.replace("@LANG@", i18n.LANG)
     h._send(200 if ok else 400, page.encode("utf-8"), "text/html; charset=utf-8", {"Cache-Control": "no-store"})

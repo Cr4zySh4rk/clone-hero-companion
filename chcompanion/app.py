@@ -16,7 +16,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, net, telemetry, terms, youtube
+import chcompanion
+
+from . import DISPLAY_VERSION, __version__, brand, net, telemetry, terms, youtube
 from . import hwvideo, ingame, metadata, leaderboard
 from .chlink import ChLink
 from .cloud import Cloud, CloudSync
@@ -138,7 +140,7 @@ class Companion:
         key = self.song.key if self.song else None
         per = self.store.song(key) if key else {}
         d = {
-            "version": self.version, "app": __version__, "serverNow": time.time(), "lang": i18n.LANG,
+            "version": self.version, "app": DISPLAY_VERSION, "serverNow": time.time(), "lang": i18n.LANG,
             "clock": self.clock.public(),
             "song": self.song_info,
             "video": self.video,
@@ -618,7 +620,11 @@ class Companion:
                 return j["step"] or j["status"]
         return None
 
-    def _job_busy(self, job: Job) -> bool:
+    def _job_busy(self, job: Job):
+        if job.kind == "autochart" and job.options.get("separates") and any(
+                j is not job and j.kind == "autochart" and j.status == "running" and j.options.get("separates")
+                for j in self.jobs.jobs.values()):
+            return _("ac.step.waiting")
         if not job.song_id or not self.song:
             return False
         return (song_id(self.song) == job.song_id and self.clock.status in ("playing", "paused"))
@@ -729,6 +735,9 @@ class Companion:
             return self._run_download(job, progress)
         if job.kind == "setlist":
             return self._run_setlist(job, progress)
+        if job.kind == "autochart":
+            from .autochart import service
+            return service.run(self, job, progress)
         song = self._locate_chart(job)
         o = job.options
         parts = []
@@ -972,6 +981,13 @@ class Companion:
 UPDATE_OPEN_POSTS = frozenset({"/api/update/check", "/api/update/install", "/api/i18n", "/api/quit"})
 
 
+def _branded(data: bytes) -> bytes:
+    """Pages and catalogs carry the product's name; the beta shows its own."""
+    if not chcompanion.BETA:
+        return data
+    return brand(data.decode("utf-8")).replace("Clone Hero<br>Companion", "Clone Hero<br>Companion Beta").encode("utf-8")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "CloneHeroCompanion/" + __version__
     companion: Companion = None  # set by serve()
@@ -1089,20 +1105,22 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p in ("/", "/app", "/index.html"):
                 html = resource_path("web", "app.html").read_bytes()
-                return self._send(200, html, "text/html; charset=utf-8")
+                if chcompanion.BETA:      # beta-only pages are added by their own script
+                    html = html.replace(b"</body>", b'<script src="/static/autochart.js"></script>\n</body>')
+                return self._send(200, _branded(html), "text/html; charset=utf-8")
             if p in ("/now", "/karaoke"):
                 html = resource_path("web", "index.html").read_bytes()
-                return self._send(200, html, "text/html; charset=utf-8")
+                return self._send(200, _branded(html), "text/html; charset=utf-8")
             if p.startswith("/static/i18n/"):
                 code = p.rsplit("/", 1)[-1]
                 f = resource_path("web", "i18n", code)
                 if not re.fullmatch(r"[A-Za-z-]{2,8}\.json", code) or not f.is_file():
                     return self._json({"error": _("api.not_found")}, 404)
-                return self._send(200, f.read_bytes(), "application/json; charset=utf-8")
+                return self._send(200, _branded(f.read_bytes()), "application/json; charset=utf-8")
             if p.startswith("/static/"):
                 name = p.rsplit("/", 1)[-1]
                 f = resource_path("web", name)
-                if not f.is_file() or "/" in name or "\\" in name:
+                if not f.is_file() or "/" in name or "\\" in name or (name == "autochart.js" and not chcompanion.BETA):
                     return self._json({"error": _("api.not_found")}, 404)
                 ctype = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml",
                          "png": "image/png"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
@@ -1152,7 +1170,8 @@ class Handler(BaseHTTPRequestHandler):
         c = self.companion
         url = urllib.parse.urlparse(self.path)
         p = url.path
-        b = self._body()
+        # an uploaded audio file is streamed to disk by its route, not read here as JSON
+        b = {} if chcompanion.BETA and p == "/api/autochart/upload" else self._body()
         u = getattr(c, "updater", None)
         if u is not None and u.required and p not in UPDATE_OPEN_POSTS:
             # a stale tab must not keep working on an outdated app; the update screen's own calls stay open

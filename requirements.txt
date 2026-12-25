@@ -2,4 +2,7 @@ yt-dlp[default]>=2026.8.19
 bgutil-ytdlp-pot-provider==2.0.2
 certifi
 numpy
+# Auto-chart source separation. 1.19.2 is the last line with a universal2 wheel for macOS 11+ (no Python 3.13 wheel).
+onnxruntime==1.19.2; python_version < "3.13"
+onnxruntime>=1.20; python_version >= "3.13"
 imageio-ffmpeg

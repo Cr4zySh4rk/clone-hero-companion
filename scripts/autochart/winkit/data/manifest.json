@@ -1,0 +1,1402 @@
+[
+{
+"md5": "695e36f0d57eefd2f1d5c2a12bc5060b",
+"style": "harmonix",
+"split": "dev",
+"artist": "Aerosmith",
+"name": "Sweet Emotion",
+"files": [
+"drums.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "27e866f42305bc17d8a9511f93b2002a",
+"style": "harmonix",
+"split": "dev",
+"artist": "Deftones",
+"name": "Hole in the Earth",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "37db9604d5f28b83a2bf539d5149c13f",
+"style": "harmonix",
+"split": "dev",
+"artist": "Bent Knee",
+"name": "These Hands",
+"files": [
+"drums.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "dd27b1d22504f95873247c483aae5d9e",
+"style": "harmonix",
+"split": "dev",
+"artist": "The Beatles",
+"name": "When I'm Sixty-Four",
+"files": [
+"drums.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "a76dac1bf9907eb82eb06e1c3393acb4",
+"style": "harmonix",
+"split": "dev",
+"artist": "Rise Against",
+"name": "The Good Left Undone",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "f56f57ea5b61a023ce120b1c0b39806f",
+"style": "harmonix",
+"split": "dev",
+"artist": "Breaking Benjamin",
+"name": "Sooner or Later",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "a4e606e8a4a8b0a03e5ddfa450992f27",
+"style": "harmonix",
+"split": "dev",
+"artist": "The All-American Rejects",
+"name": "Gonzo",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "efee983f95a73dfa571061713cbf64c4",
+"style": "harmonix",
+"split": "dev",
+"artist": "Jimmy Eat World",
+"name": "Futures",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "a2ed4cf6fa1c63be5573a4a5e5b4497a",
+"style": "harmonix",
+"split": "dev",
+"artist": "Paramore",
+"name": "Still Into You",
+"files": [
+"crowd.opus",
+"drums.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "a17dd41cb6157d2fdb8d1b804378c970",
+"style": "harmonix",
+"split": "dev",
+"artist": "Kaiser Chiefs",
+"name": "Ruby",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "14ddeb81b9af7dc842d2df3e57c5f945",
+"style": "harmonix",
+"split": "dev",
+"artist": "Pantera",
+"name": "The Underground in America",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "3be0ee7b0b21585df1b0c75bbd56e90c",
+"style": "harmonix",
+"split": "dev",
+"artist": "Judas Priest",
+"name": "The Hellion/Electric Eye",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "7db8a436debbcb930c91362bb5c37311",
+"style": "harmonix",
+"split": "dev",
+"artist": "The Doors",
+"name": "Love Me Two Times",
+"files": [
+"drums.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "f82686523378b97a18f43342607fc5c3",
+"style": "harmonix",
+"split": "dev",
+"artist": "Darius Rucker",
+"name": "Alright (RB3 version)",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "6bb95367837b431dfd28c61545898e15",
+"style": "harmonix",
+"split": "dev",
+"artist": "Queen",
+"name": "Somebody to Love",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "e4e5fa3118686547d46776ca5d9949d9",
+"style": "harmonix",
+"split": "dev",
+"artist": "The Vines",
+"name": "Outtathaway",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "bf933208d59d90193a61282286ff8889",
+"style": "harmonix",
+"split": "dev",
+"artist": "Serj Tankian",
+"name": "Empty Walls",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "efa9e4c0c0a17ed34f5811c06a535077",
+"style": "harmonix",
+"split": "dev",
+"artist": "White Zombie",
+"name": "Super-Charger Heaven",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "06dfa7efb5fdef60c87b353631196dea",
+"style": "harmonix",
+"split": "dev",
+"artist": "Darryl Worley",
+"name": "Awful Beautiful Life",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "0046e3f3861423ab58c145a9b320650f",
+"style": "harmonix",
+"split": "dev",
+"artist": "Nazareth",
+"name": "Hair of the Dog",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "eba6c20ee3e9d173d33e64a84987671e",
+"style": "harmonix",
+"split": "final",
+"artist": "Miranda Lambert",
+"name": "Gunpowder & Lead",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "e43881cb3a0b780f7303cbfccca902b8",
+"style": "harmonix",
+"split": "final",
+"artist": "Foo Fighters",
+"name": "Hey, Johnny Park!",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "3405003c3ea42bb1f548cea64a3f0a6e",
+"style": "harmonix",
+"split": "final",
+"artist": "HIM",
+"name": "Heartkiller",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "4cc8f967ebcad0ab1dba6b8ef59f0d94",
+"style": "harmonix",
+"split": "final",
+"artist": "Nightwish",
+"name": "Amaranth",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "6d63a681d64aa0a9201342876638b4ef",
+"style": "harmonix",
+"split": "final",
+"artist": "The Who",
+"name": "Going Mobile",
+"files": [
+"drums.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "d6a7b5c020344d1e65b2dcfbce94208a",
+"style": "harmonix",
+"split": "final",
+"artist": "Snoop Dogg",
+"name": "Ridin' in My Chevy",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "3f0311521865511a42e3567e32114472",
+"style": "harmonix",
+"split": "final",
+"artist": "Red Hot Chili Peppers",
+"name": "Blood Sugar Sex Magik",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "496e78bd06a644b709b44ad62e316c5d",
+"style": "harmonix",
+"split": "final",
+"artist": "John Lennon",
+"name": "How Do You Sleep?",
+"files": [
+"drums.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "6e27320fef85d8b2ea63c99b4a0cc9f4",
+"style": "harmonix",
+"split": "final",
+"artist": "Phish",
+"name": "Tweezer",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "8b698c46edca09a66817b176e2a43695",
+"style": "harmonix",
+"split": "final",
+"artist": "Glasvegas",
+"name": "Geraldine",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "07756f8f5842cb8ec47b066439497e57",
+"style": "harmonix",
+"split": "final",
+"artist": "Evanescence",
+"name": "Everybody's Fool",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "1a0a48c9a12a1bdda93736b023d4c331",
+"style": "harmonix",
+"split": "final",
+"artist": "Lynyrd Skynyrd",
+"name": "Tuesday's Gone",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "92f0b4beed7aeafec7b9d320453efabb",
+"style": "harmonix",
+"split": "final",
+"artist": "Elton John",
+"name": "Crocodile Rock",
+"files": [
+"drums.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "6bb95539532b80406ffbe288d6fb7d10",
+"style": "harmonix",
+"split": "final",
+"artist": "Counting Crows",
+"name": "Accidentally in Love",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "1d3ad94c2b4677b1b915f4c718e26b12",
+"style": "harmonix",
+"split": "final",
+"artist": "Puddle of Mudd",
+"name": "Control",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "2409f46d729516530c2ebaa3aa3228b7",
+"style": "harmonix",
+"split": "final",
+"artist": "David Bowie",
+"name": "Fame",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "b860c00f0b037067b7e5fb54379327dd",
+"style": "harmonix",
+"split": "final",
+"artist": "Johnny Cash",
+"name": "Ring of Fire (RB3 version)",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"guitar.opus",
+"keys.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "908605a440e507b425d1b743de7bdeb6",
+"style": "harmonix",
+"split": "final",
+"artist": "Heart",
+"name": "Kick It Out",
+"files": [
+"drums.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "151081b95da0d15af02fd3f258282d3d",
+"style": "harmonix",
+"split": "final",
+"artist": "R.E.M.",
+"name": "Losing My Religion",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "57f97afc4a86b2c25a4155a317729416",
+"style": "harmonix",
+"split": "final",
+"artist": "Megadeth",
+"name": "Devil's Island",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "0907d99eb8dbfc6ce8ad695f1bd96400",
+"style": "neversoft",
+"split": "dev",
+"artist": "Marilyn Manson",
+"name": "The Dope Show",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "da58948a4983a6bd709331d8a44128b3",
+"style": "neversoft",
+"split": "dev",
+"artist": "Lynyrd Skynyrd",
+"name": "Tuesday's Gone",
+"files": [
+"bass.opus",
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "31d5700708a87796db69aa18914c0213",
+"style": "neversoft",
+"split": "dev",
+"artist": "The Cult",
+"name": "Love Removal Machine",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "b26921e0221c09a7fada042d46baf29d",
+"style": "neversoft",
+"split": "dev",
+"artist": "Iron Maiden",
+"name": "2 Minutes To Midnight",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "c782285400d20988deac431dff0539f6",
+"style": "neversoft",
+"split": "dev",
+"artist": "Phish",
+"name": "Chalk Dust Torture (Live)",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "b85412d59915db2f4a2ec2ca10f2ca04",
+"style": "neversoft",
+"split": "dev",
+"artist": "Slightly Stoopid",
+"name": "Jimi",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "226e1922dc448e0eb2fc250c010e5318",
+"style": "neversoft",
+"split": "dev",
+"artist": "Samhain",
+"name": "Mother of Mercy",
+"files": [
+"bass.opus",
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "dfd72e68624c18f79c36c12261383e82",
+"style": "neversoft",
+"split": "dev",
+"artist": "Metallica",
+"name": "King Nothing",
+"files": [
+"bass.opus",
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "88375ab477013ca7c4c9d2e473718a43",
+"style": "neversoft",
+"split": "dev",
+"artist": "A Perfect Circle",
+"name": "The Outsider",
+"files": [
+"bass.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "dba32535174741728e64a1934badea6c",
+"style": "neversoft",
+"split": "dev",
+"artist": "Van Halen",
+"name": "Panama",
+"files": [
+"bass.opus",
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "77716209bd20c812d403741c032e66a9",
+"style": "neversoft",
+"split": "dev",
+"artist": "Pepper",
+"name": "Your Face",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "9f3d808e43d2ad336030522101c180a6",
+"style": "neversoft",
+"split": "dev",
+"artist": "Rush",
+"name": "2112 Pt. 5 - Oracle: The Dream",
+"files": [
+"bass.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "b8856d944f0370a6f662597099ebaf0c",
+"style": "neversoft",
+"split": "dev",
+"artist": "Phoenix",
+"name": "Everything Is Everything",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "37374ab5b4e4976a55bbc68a61b74133",
+"style": "neversoft",
+"split": "dev",
+"artist": "Night Ranger",
+"name": "(You Can Still) Rock in America",
+"files": [
+"bass.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "418cccd6d545fc2c78313ef00c0fc234",
+"style": "neversoft",
+"split": "dev",
+"artist": "Kiss",
+"name": "Shout It Out Loud",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "69fc50608d41eb159bf89feed864bade",
+"style": "neversoft",
+"split": "dev",
+"artist": "Alice Cooper",
+"name": "Welcome to My Nightmare",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "037df4e14c2b709f93e3b76b72437a82",
+"style": "neversoft",
+"split": "dev",
+"artist": "Edgar Winter",
+"name": "Free Ride",
+"files": [
+"bass.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "9e0bf34aa845e92af92cb2b4966e8abb",
+"style": "neversoft",
+"split": "dev",
+"artist": "The Used",
+"name": "Buried Myself Alive",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "b94b3cdc827cba8f0650e8f3a0bca839",
+"style": "neversoft",
+"split": "dev",
+"artist": "Bad Religion",
+"name": "Sorrow",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "ad47c6aa127ec23bea5010a2883c4f3f",
+"style": "neversoft",
+"split": "dev",
+"artist": "The Go-Go's",
+"name": "We Got the Beat",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "ecf368aa152fa9ab3c7664252ae3142e",
+"style": "neversoft",
+"split": "final",
+"artist": "Iggy Pop",
+"name": "Lust For Life (Live)",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "6fd0d0d884028f55beb290869454658f",
+"style": "neversoft",
+"split": "final",
+"artist": "Creedence Clearwater Revival",
+"name": "Up Around the Bend",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "13bd48c7c5a591514cf0bd943b669add",
+"style": "neversoft",
+"split": "final",
+"artist": "Yellowcard",
+"name": "The Takedown",
+"files": [
+"bass.opus",
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "7c704e0a86464135e985b30bc051b803",
+"style": "neversoft",
+"split": "final",
+"artist": "Them Crooked Vultures",
+"name": "Scumbag Blues",
+"files": [
+"bass.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "b075435bd25248295d9ca8554688e8f1",
+"style": "neversoft",
+"split": "final",
+"artist": "Judas Priest",
+"name": "Painkiller",
+"files": [
+"bass.opus",
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "c6f9df1a5ffcc994cdb54b30b29873e8",
+"style": "neversoft",
+"split": "final",
+"artist": "Steve Miller Band",
+"name": "The Joker",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "e3ade97c6c9dbc4653d6ea5a1de3c554",
+"style": "neversoft",
+"split": "final",
+"artist": "Peter Frampton",
+"name": "Show Me the Way (Live)",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "152eff795253da02c7ed043930a4c070",
+"style": "neversoft",
+"split": "final",
+"artist": "Blue Oyster Cult",
+"name": "Burnin' for You",
+"files": [
+"bass.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "d5d640c2b902b6b681d31796a4b608e2",
+"style": "neversoft",
+"split": "final",
+"artist": "Triumph",
+"name": "Lay It on the Line",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "b8b37af41e0a5ae4efb708004f506ad3",
+"style": "neversoft",
+"split": "final",
+"artist": "No Doubt",
+"name": "Ex-Girlfriend",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "082fff2ed35e67b479f950e40de3f06c",
+"style": "neversoft",
+"split": "final",
+"artist": "OneRepublic",
+"name": "Everybody Loves Me",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "612f1eaea5fd63e2a1d104fd81ea3bbb",
+"style": "neversoft",
+"split": "final",
+"artist": "HushPuppies",
+"name": "You're Gonna Say Yeah!",
+"files": [
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "4c88b9d0c22ff745b96c26e4e6cb1366",
+"style": "neversoft",
+"split": "final",
+"artist": "The Dillinger Escape Plan",
+"name": "Setting Fire to Sleeping Giants",
+"files": [
+"bass.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "c7ad890ad6b1b32e6f318f61623c7233",
+"style": "neversoft",
+"split": "final",
+"artist": "Cheap Trick",
+"name": "I Want You to Want Me (Live)",
+"files": [
+"bass.opus",
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "3e763429ed8081c531875c82e500f33e",
+"style": "neversoft",
+"split": "final",
+"artist": "Soundgarden",
+"name": "Rusty Cage",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "2bf71a6a71eb8da43be96ba8e430dee2",
+"style": "neversoft",
+"split": "final",
+"artist": "Steve Ouimette",
+"name": "Lied der Deutschen - GH Version",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus"
+]
+},
+{
+"md5": "889173d228804880ebd8b5a9e6e053c3",
+"style": "neversoft",
+"split": "final",
+"artist": "M-Clan",
+"name": "Carolina",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "d7c50791ee0c96d199346852275a595b",
+"style": "neversoft",
+"split": "final",
+"artist": "Papa Roach",
+"name": "Lifeline",
+"files": [
+"bass.opus",
+"crowd.opus",
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "c7a451f73621f8e1862a950a2fd7ff44",
+"style": "neversoft",
+"split": "final",
+"artist": "The Rocky Horror Picture Show",
+"name": "Sweet Transvestite",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+},
+{
+"md5": "2b458e954ae3ae7c9a7fa5c2b5f8f99b",
+"style": "neversoft",
+"split": "final",
+"artist": "R.E.M.",
+"name": "What's the Frequency, Kenneth?",
+"files": [
+"drums_1.opus",
+"drums_2.opus",
+"drums_3.opus",
+"drums_4.opus",
+"guitar.opus",
+"notes.mid",
+"rhythm.opus",
+"song.opus",
+"vocals.opus"
+]
+}
+]

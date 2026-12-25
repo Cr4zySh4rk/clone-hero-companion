@@ -12,10 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import process
+from . import APP_ID, PRODUCT_NAME, process
 
-APP_ID = "CloneHeroCompanion"          # also the window class / Wayland app_id (see gui.py)
-NAME = "Clone Hero Companion"
+# APP_ID is also the window class / Wayland app_id (see gui.py)
+NAME = PRODUCT_NAME
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 CATEGORIES = "Game;AudioVideo;"
 

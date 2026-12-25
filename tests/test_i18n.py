@@ -230,7 +230,7 @@ for (const f of ["app.html", "index.html"]) {
   for (const m of src.matchAll(/data-(?:i18n(?:-html|-title|-placeholder|-aria)?|title-key)="([^"]+)"/g)) if (!(m[1] in en)) bad.push(f + ": " + m[1]);
   for (const m of src.matchAll(/\btr\("([a-z0-9_.]+)"\s*[,)]/g)) { const k = m[1]; if (!(k in en) && !(k + ".other" in en)) bad.push(f + " tr(): " + k); }
 }
-for (const f of ["app.js", "i18n.js"]) {
+for (const f of ["app.js", "i18n.js", "autochart.js"]) {
   const src = fs.readFileSync(process.argv[1] + "/" + f, "utf8");
   for (const m of src.matchAll(/\btr\("([a-z0-9_.]+)"\s*[,)]/g)) { const k = m[1]; if (!(k in en) && !(k + ".other" in en)) bad.push(f + " tr(): " + k); }
 }
@@ -238,7 +238,7 @@ if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
 """
         r = subprocess.run([node, "-e", script, str(WEB)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        for f in ("app.js", "i18n.js"):
+        for f in ("app.js", "i18n.js", "autochart.js"):
             r = subprocess.run([node, "--check", str(WEB / f)], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
 

@@ -49,6 +49,7 @@ function ask({ title, text = "", input = null, select = null, ok = null, danger 
 
 /* ================================================================ navigation */
 let currentView = "library";
+const pages = {};           // pages added by their own script (beta features): view -> { show(), refresh(), jobs(snap) }
 function setFilter(f) {
   st.filter = f;
   $$("#libFilters button").forEach((b) => b.classList.toggle("on", b.dataset.f === f));
@@ -70,7 +71,7 @@ function teleView(view) {
 setInterval(() => teleEvent("heartbeat", { view: TELE_VIEWS.has(currentView) ? currentView : "other", focused: document.hasFocus() }), 300000);
 function show(view) {
   if (view === "favs") { show("library"); setFilter(viewFilter("favs")); $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === "favs")); return; }
-  currentView = view; teleView(view);
+  currentView = view; if (pages[view]) clearTimeout(teleViewTimer); else teleView(view);      // beta pages report no statistics
   $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   $$(".view").forEach((v) => v.classList.toggle("on", v.id === "view-" + view));
   $("#detail").hidden = !(view === "library" && activeId);
@@ -87,6 +88,7 @@ function show(view) {
   if (view === "profile") { const o = profNext; profNext = null; loadProfile(o || {}); }
   if (view === "friends") { fr.page = fr.openNext || null; fr.openNext = null; fr.sel = new Set(); loadFriends(true); }
   if (view === "leaderboards") loadLeaderboards();
+  pages[view]?.show();
 }
 $("#nav").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -760,6 +762,7 @@ async function pollJobs(once) {
       else if (fr.watchBusy) { fr.watch = fr.watchBusy = false; toast(tr("friends.scan_reminder"), 9000); }
     }
     renderConvert(); renderDock(); if (currentView === "jobs") renderJobs();
+    Object.values(pages).forEach((p) => p.jobs?.(jobsSnap));
     if (activeId && detail) {
       const j = jobsSnap.jobs.find((x) => x.songId === activeId);
       if (j) { const s = j.status === "done" ? j.result : j.status === "failed" ? tr("job.failed", { error: j.error }) : (j.step || tr("job.status." + j.status)); if (detail.status !== s) { detail.status = s; updateDetailStatus(); } }
@@ -893,8 +896,8 @@ async function loadSettings() {
       <div class="row2"><span>YouTube</span><span>${d.jsRuntime ? esc(tr("settings.js_runtime", { name: d.jsRuntime, ejs: d.ejs })) : tr("settings.js_missing", { help: esc(d.jsHelp) })}</span></div>
       <div class="row2"><span>yt-dlp</span><span>${esc(d.ytdlpInfo.version)} (${esc(tr("about." + d.ytdlpInfo.source))}) <button id="ytdlpCheck">${esc(tr("settings.check_now"))}</button> <span id="ytdlpMsg" class="hint">${esc(d.ytdlpInfo.message || "")}</span></span></div>
       ${d.videoPath ? `<div class="row2"><span>${esc(tr("settings.video_path"))}</span><span>${esc(d.videoPath)}</span></div>` : ""}
-      <div class="row2"><span>${esc(tr("settings.updates"))}</span><span><span id="updState"></span> <button id="updCheck">${esc(tr("settings.check_now"))}</button></span></div>
-      <div class="row2"><span>${esc(tr("settings.version"))}</span><span>${esc(tr("settings.version_line", { version: d.version, ytdlp: d.ytdlp, ffmpeg: d.ffmpeg ? tr("settings.included") : tr("settings.missing") }))}</span></div>
+      ${d.beta ? "" : `<div class="row2"><span>${esc(tr("settings.updates"))}</span><span><span id="updState"></span> <button id="updCheck">${esc(tr("settings.check_now"))}</button></span></div>`}
+      <div class="row2"><span>${esc(tr("settings.version"))}</span><span>${esc(tr("settings.version_line", { version: d.beta ? `${d.name} ${d.version}` : d.version, ytdlp: d.ytdlp, ffmpeg: d.ffmpeg ? tr("settings.included") : tr("settings.missing") }))}</span></div>
     </section>`;
   bindLangSelects();
   bindShare($("#settingsForm")); paintShare();
@@ -906,8 +909,8 @@ async function loadSettings() {
   $("#setChange").onclick = () => show("setup");
   $("#ytdlpCheck").onclick = async () => { $("#ytdlpMsg").textContent = tr("settings.checking"); await api("/api/ytdlp/check", {}); setTimeout(async () => { const i = (await api("/api/settings")).ytdlpInfo; $("#ytdlpMsg").textContent = tr("settings.ytdlp_result", { message: i.message || tr("common.done"), version: i.version, source: tr("about." + i.source) }); }, 4000); };
   const paintUpd = (u) => { $("#updState").textContent = u.checking ? tr("settings.checking") : u.status === "available" ? tr("settings.update_available", { version: u.latest }) : u.status === "current" ? tr("settings.update_ok", { version: u.current }) : u.status === "offline" ? tr("update.offline_banner") : u.status === "disabled" ? tr("settings.update_off", { version: u.current }) : tr("settings.checking"); };
-  api("/api/update").then(paintUpd).catch(() => {});
-  $("#updCheck").onclick = async () => { $("#updState").textContent = tr("settings.checking"); try { const u = await api("/api/update/check", {}); paintUpd(u); if (window.CHCUpdate) window.CHCUpdate.refresh(); } catch (e) { toast(e.message, 4000); } };
+  if (!d.beta) api("/api/update").then(paintUpd).catch(() => {});
+  if (!d.beta) $("#updCheck").onclick = async () => { $("#updState").textContent = tr("settings.checking"); try { const u = await api("/api/update/check", {}); paintUpd(u); if (window.CHCUpdate) window.CHCUpdate.refresh(); } catch (e) { toast(e.message, 4000); } };
   api("/api/macperm").then((m) => {
     if (!m.applicable) return;
     const row = document.createElement("div"); row.className = "row2";
@@ -1939,6 +1942,7 @@ function refreshView() {
     case "charts": renderCharts(); break;
     case "spotify": if (spData) renderSpotify(spData); break;
     case "jobs": renderJobs(); break;
+    default: pages[currentView]?.refresh();
   }
 }
 I18N.onChange(() => {
@@ -1953,6 +1957,20 @@ I18N.onChange(() => {
   if (activeId && !previewing) refreshDetail();
   refreshView();
 });
+
+/* What those scripts may use. */
+window.CHC = {
+  api, toast, ask, esc, fmtLen, dn, inn, show, pollJobs,
+  addPage(view, page) { pages[view] = page; },
+  async openSong(id) {      // show a song in the library with its details
+    st.q = ""; $("#libSearch").value = ""; st.group = ""; $("#libGroup").value = "";
+    show("library"); setFilter("all"); await loadLibrary();
+    if (!lib.byId.has(id)) return;
+    await openDetail(id);
+    const i = rows.findIndex((s) => s.id === id);
+    if (i >= 0) { body.scrollTop = Math.max(0, i * ROW - body.clientHeight / 2); renderTable(false); }
+  },
+};
 
 (async () => {
   await I18N.init();

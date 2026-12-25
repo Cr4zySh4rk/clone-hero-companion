@@ -15,6 +15,7 @@ import locale
 import re
 import threading
 
+from . import brand
 from .paths import resource_path
 
 DEFAULT = "en"
@@ -93,7 +94,7 @@ def catalog(lang: str) -> dict[str, str]:
     with _lock:
         if lang not in _cache:
             try:
-                data = json.loads(resource_path("web", "i18n", f"{lang}.json").read_text("utf-8"))
+                data = json.loads(brand(resource_path("web", "i18n", f"{lang}.json").read_text("utf-8")))
             except (OSError, ValueError):
                 data = {}
             _cache[lang] = data if isinstance(data, dict) else {}

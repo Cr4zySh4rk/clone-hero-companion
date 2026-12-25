@@ -12,11 +12,12 @@ import threading
 from pathlib import Path
 
 from . import process
+from . import APP_ID, PRODUCT_NAME
 from .process import open_url
 
 log = logging.getLogger(__name__)
-TITLE = "Clone Hero Companion"
-APP_ID = "CloneHeroCompanion"   # X11 window class / Wayland app_id; matches StartupWMClass in the .desktop file
+TITLE = PRODUCT_NAME
+# APP_ID: X11 window class / Wayland app_id; matches StartupWMClass in the .desktop file
 
 
 class NativeWindowUnavailable(RuntimeError):
@@ -241,7 +242,11 @@ def pick_path(kind: str = "folder", start: str = "") -> str | None:
         FD = getattr(wv, "FileDialog", None)
         folder_t = FD.FOLDER if FD else wv.FOLDER_DIALOG
         open_t = FD.OPEN if FD else wv.OPEN_DIALOG
-        if kind == "game" and sys.platform == "darwin":
+        if kind == "audio":
+            res = win.create_file_dialog(open_t, directory=start or str(Path.home()), allow_multiple=False,
+                                         file_types=(f"{_('gui.audio_files')} (*.mp3;*.ogg;*.opus;*.wav;*.flac;*.m4a)",
+                                                     f"{_('gui.all_files')}"))
+        elif kind == "game" and sys.platform == "darwin":
             # an .app bundle is a folder; the open dialog lets you pick it
             res = win.create_file_dialog(open_t, directory=start or "/Applications", allow_multiple=False,
                                          file_types=(str(_("gui.apps")), str(_("gui.all_files"))))

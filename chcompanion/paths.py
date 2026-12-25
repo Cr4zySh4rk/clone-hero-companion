@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import configparser
+import json
 import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
-APP_NAME = "CloneHeroCompanion"
+import chcompanion
+
+from . import APP_ID as APP_NAME
+
+STABLE_APP_NAME = "CloneHeroCompanion"
 
 
 def folder_write_error(folder: Path, error: OSError) -> RuntimeError:
@@ -321,20 +326,47 @@ def song_dirs(data_dir: Path, extra: list[str] | None = None, only: list[str] | 
     return out
 
 
-def config_dir() -> Path:
+def _config_base() -> Path:
     home = Path.home()
     if sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
-    elif sys.platform == "darwin":
-        base = home / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
-    d = base / APP_NAME
+        return Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support"
+    return Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+
+
+def config_dir() -> Path:
+    d = _config_base() / APP_NAME
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
-CACHE_DIR_NAME = "CloneHeroCompanion-cache"
+# What the beta copies from the stable app on its first run. Not copied: accounts, sign-ins, terms acceptance.
+IMPORTED_SETTINGS = ("data_dir", "song_dirs", "game_path", "setup_done", "language", "workers", "pref_p", "in_game",
+                     "prefetch", "game_lyrics", "auto_process_downloads", "download_subdir", "metadata_overwrite",
+                     "replace_low_res", "sd_fallback", "sd_min_p", "fav_setlist", "yt_cookies", "yt_cookies_file",
+                     "launch_signed_in")
+
+
+def import_stable_settings() -> bool:
+    """Beta, first run: start from the stable app's folders and preferences. The stable folder is only read."""
+    if not chcompanion.BETA:
+        return False
+    target = config_dir() / "config.json"
+    if target.exists():
+        return False
+    try:
+        old = json.loads((_config_base() / STABLE_APP_NAME / "config.json").read_text("utf-8"))
+        settings = {k: v for k, v in old["settings"].items() if k in IMPORTED_SETTINGS}
+        new = {"settings": settings, **{k: old[k] for k in ("start_lead", "lead_samples") if k in old}}
+        target.write_text(json.dumps(new, indent=1, ensure_ascii=False), "utf-8")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return True
+
+
+CACHE_DIR_NAME = f"{APP_NAME}-cache"      # separate per app: each one wipes its own at start
+CACHE_DIR_NAMES = ("CloneHeroCompanion-cache", "CloneHeroCompanionBeta-cache")
 # Files/folders the app itself creates while working. They are never songs: the scanner skips them.
 ARTEFACT_SUFFIXES = (".part", ".chc-backup", ".chc-tmp", ".tmp", ".temp", ".ytdl", ".crdownload")
 ARTEFACT_DIR_PREFIXES = ("chc-",)       # temp work folders: chc-dl-*, chc-x-*, chc-remux-*, chc-play-*, chc-pv-*, ...
@@ -353,7 +385,7 @@ def is_artefact_name(name: str) -> bool:
 
 
 def is_artefact_dir(name: str) -> bool:
-    return name == CACHE_DIR_NAME or name.startswith(ARTEFACT_DIR_PREFIXES)
+    return name in CACHE_DIR_NAMES or name.startswith(ARTEFACT_DIR_PREFIXES)
 
 
 def wipe_cache() -> None:

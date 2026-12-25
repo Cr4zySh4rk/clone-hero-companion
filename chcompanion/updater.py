@@ -26,6 +26,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import chcompanion
+
 from . import __version__, net, process
 from .i18n import _, msg_of
 
@@ -49,6 +51,8 @@ GUESSED = {"msi": "CloneHeroCompanion-windows-x64.msi", "dmg": "CloneHeroCompani
 
 
 def disabled() -> bool:
+    if chcompanion.BETA:          # a beta build never offers or installs the stable release
+        return True
     return os.environ.get(SKIP_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 

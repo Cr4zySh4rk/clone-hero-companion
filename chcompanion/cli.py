@@ -8,16 +8,18 @@ import sys
 import threading
 import time
 
-from . import __version__, youtube
+import chcompanion
+
+from . import APP_ID, DEFAULT_PORT, DISPLAY_VERSION, PRODUCT_NAME, __version__, youtube
 from .app import Companion, serve
 from . import ingame
 from .library import Library
-from .paths import config_dir, find_data_dir, read_settings, song_dirs
+from .paths import config_dir, find_data_dir, import_stable_settings, read_settings, song_dirs
 from .store import Store
 from .process import open_url
 
 BANNER = r"""
-  Clone Hero Companion {v} - music videos + sing-along lyrics for Clone Hero
+  {name} {v} - music videos + sing-along lyrics for Clone Hero
 """
 
 
@@ -44,16 +46,16 @@ def _common(p: argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="CloneHeroCompanion",
+    ap = argparse.ArgumentParser(prog=APP_ID,
                                  description="Shows the current Clone Hero song's music video and synced lyrics.")
-    ap.add_argument("--version", action="version", version=__version__)
+    ap.add_argument("--version", action="version", version=DISPLAY_VERSION)
     sub = ap.add_subparsers(dest="cmd")
 
     run = sub.add_parser("run", help="watch the game and serve the companion page (default)")
     _common(run)
     run.add_argument("--host", default="127.0.0.1",
                      help="address to listen on (use 0.0.0.0 to open the page from a TV/phone on your network)")
-    run.add_argument("--port", type=int, default=47823)
+    run.add_argument("--port", type=int, default=DEFAULT_PORT)
     run.add_argument("--no-browser", action="store_true", help="never open the page automatically")
     run.add_argument("--no-youtube", action="store_true", help="only use video files found in song folders")
     run.add_argument("--no-lrclib", action="store_true", help="only use lyrics contained in the charts")
@@ -148,7 +150,8 @@ def update_check_line() -> str:
         r = updater.check_once(timeout=5.0)
     except Exception as e:
         return f"Update check: offline ({e})"
-    return {"skipped": f"Update check: skipped ({updater.SKIP_ENV}=1)",
+    skipped = "beta build" if chcompanion.BETA else f"{updater.SKIP_ENV}=1"
+    return {"skipped": f"Update check: skipped ({skipped})",
             "available": f"Update check: update available {r['latest']} (running {__version__})",
             "current": f"Update check: up to date ({__version__})",
             "offline": f"Update check: offline ({updater.LAST_ERROR or 'no response'})"}[r["state"]]
@@ -329,11 +332,11 @@ def _running_instance(port: int) -> str | None:
 
 def cmd_run(args) -> int:
     data_dir, lib = _load(args)
-    print(BANNER.format(v=__version__))
+    print(BANNER.format(name=PRODUCT_NAME, v=DISPLAY_VERSION))
     # Already running? Just show the existing page.
     existing = _running_instance(args.port)
     if existing:
-        logging.info("Clone Hero Companion is already running at %s", existing)
+        logging.info("%s is already running at %s", PRODUCT_NAME, existing)
         if args.window:
             from .gui import run_window
             run_window(existing, threading.Event(), config_dir() / "window")
@@ -428,6 +431,7 @@ def main(argv=None) -> int:
     elif argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version"):
         argv = ["run"] + argv
     args = ap.parse_args(argv)
+    import_stable_settings()      # beta, first run only; before anything reads the settings
     _setup_logging(getattr(args, "verbose", False))
     if getattr(args, "smoke_window", False):
         args.window = True

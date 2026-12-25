@@ -19,6 +19,8 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
+import chcompanion
+
 log = logging.getLogger(__name__)
 
 FLUSH_S = 60.0
@@ -291,7 +293,9 @@ def shutdown() -> None:
 def env_disabled() -> bool:
     """Only the packaged app sends. Running from source (tests, CI test jobs, scripts, development) never does,
     unless CHC_TELEMETRY_FROM_SOURCE=1; CHC_NO_TELEMETRY=1 turns it off everywhere (CI smoke-tests the packaged app).
-    2.8.1's CI test run sent real events before this rule existed."""
+    2.8.1's CI test run sent real events before this rule existed. Beta builds never send."""
+    if chcompanion.BETA:
+        return True
     if os.environ.get("CHC_NO_TELEMETRY") == "1":
         return True
     return not getattr(sys, "frozen", False) and os.environ.get("CHC_TELEMETRY_FROM_SOURCE") != "1"

@@ -1,0 +1,263 @@
+# Chart generator: how it works, data rules and the iteration log
+
+## Pipeline (chcompanion/autochart/)
+
+audio -> (Demucs stems, separate.py) -> beats.py (tempo map, downbeats) -> drums.py / pitched.py
+(Expert notes) -> reduce.py (Hard/Medium/Easy) -> chartio.py (.chart). `generate.py` is the entry point;
+`guitarsplit.py` is the optional lead/rhythm mode.
+
+| part | model (models/) | numpy around it |
+|---|---|---|
+| beats | `beat.onnx`: beat/downbeat activation from the mix | tempogram, Viterbi tempo path, DP beat tracker, tempo map |
+| drums | `drums.onnx`: 8 pad classes from the drum stem + position in the bar | peak picking, grid snapping, two-hand limit |
+| bass, guitar | `bass.onnx` / `guitar.onnx`: onset, chord, sustain, open | grid snapping, sustain rules, harmonic-salience pitch |
+| frets | `fret_bass.onnx` / `fret_guitar.onnx`: pitch contour + previous fret -> fret, chord shape | Viterbi |
+| conventions | `conventions.json`: thresholds (tuned on dev), sustain gap/length, star power spacing (counted) | |
+
+## Data and splits
+
+Only Harmonix and Neversoft charts are used. Community charts are never read for training or evaluation.
+
+* **train**: the official library train split (80/20 by title, seed 7) plus every chart under
+  `<data>/official` with stems (579 songs cached so far). Test songs, and any other version of them, are
+  excluded by title and artist (`corpus.py`). Conventions are counted from all official training charts.
+* **held**: the other 20% of the library.
+* **dev** (external, 20 + 20): iteration and threshold tuning.
+* **final** (external, 20 + 20): evaluated once, at the end.
+* **rhythm** (external, Neversoft with PART RHYTHM): evaluation of the lead/rhythm split only.
+
+## Commands
+
+    python corpus.py                          # training cache (outside the repo)
+    python gen_data.py dev                    # dev feature cache
+    python train_nets.py beat|drums|bass|guitar
+    python train_frets.py
+    python tune.py --mode sep
+    python eval_generate.py dev [--mode sep] [--chain]
+    python eval_split.py --mode sep
+
+## Settings (environment)
+
+| variable | meaning | default |
+|---|---|---|
+| `CHC_AC_DATA` | charts, stems, test sets | `/home/claude/acdata` |
+| `CHC_AC_CACHE` | feature cache | `/home/claude/acwork/cache` |
+| `CHC_AC_OUT` | trained models, checkpoints, conventions.json (seeded with the shipped ones; evaluation then uses them) | repo `models/` |
+| `CHC_AC_DEVICE` | `cpu` or `cuda` (training, separating) | `cpu` |
+| `CHC_AC_WIDTH`, `_STEPS`, `_BATCH`, `_LENGTH` | network width, steps, batch, crop in frames | 64, 6000, 12, 600 |
+| `CHC_AC_WORKERS`, `_THREADS` | batch-making threads, torch CPU threads | 1, 1 |
+| `CHC_AC_FRET_WIDTH`, `_FRET_EPOCHS`, `_FRET_BATCH` | fret networks | 128, 15, 256 |
+| `CHC_AC_SEP_PROB` | share of crops taken from the separated variant, where cached | 0.6 |
+| `CHC_AC_MIN_FREE_GB` | stop caching below this much free disk | 2.5 |
+| `CHC_FFMPEG` | ffmpeg program | found on PATH |
+
+Each command line flag (`--steps`, `--width`, ...) overrides its variable.
+
+## Full retrain on a GPU machine
+
+For a Windows PC with an NVIDIA card (PowerShell; Linux is the same with `export`). Not yet run on Windows
+or CUDA; the CPU path of every step is what has been tested.
+
+**0. Copy over** the repository and, from the current machine, `acdata/charts`, `acdata/stems`,
+`acdata/external`, `acdata/sep` (test sets, already separated) and `acdata/official`.
+Disk: about 45 GB for the stems of all official songs, about 25 GB of cache, 25 GB more for separated
+variants (estimated from 602 songs = 9 GB and 579 cached = 5 GB). Keep 100 GB free.
+
+**1. Set up** (Python 3.11 or 3.12; ffmpeg and curl on PATH; run from the repository root):
+
+    py -3.12 -m venv venv ; venv\Scripts\activate
+    pip install torch --index-url https://download.pytorch.org/whl/cu124
+    pip install -r requirements.txt numpy onnx onnxruntime-gpu
+    pip uninstall -y onnxruntime ; pip install --force-reinstall --no-deps onnxruntime-gpu
+    $env:CHC_AC_DATA="D:\ac\data" ; $env:CHC_AC_CACHE="D:\ac\cache" ; $env:CHC_AC_OUT="D:\ac\models"
+    $env:CHC_AC_DEVICE="cuda" ; $env:CHC_AC_WORKERS="8"
+    cd scripts\autochart
+
+**2. Fetch the remaining stems** (resumes; test songs are excluded):
+
+    python -I fetch_official.py --out $env:CHC_AC_DATA\official --test $env:CHC_AC_DATA\external --stem-gb 60
+
+**3. Build the cache** (the second command downloads the app's Demucs model and separates every training
+song on the GPU; several hours). To go faster, run several of either with `--shard 0/4` ... `--shard 3/4`.
+
+    python corpus.py
+    python corpus.py --sep
+    python gen_data.py dev
+
+**4. Train** (bigger than the shipped nets; the four ONNX nets plus reducer must stay under 10 MB, and
+width 128 is roughly 1.2 MB per net):
+
+    python train_nets.py beat   --width 128 --steps 40000 --batch 48
+    python train_nets.py drums  --width 128 --steps 40000 --batch 48 --separated 0.4
+    python train_nets.py bass   --width 112 --steps 30000 --batch 48 --separated 0.6
+    python train_nets.py guitar --width 112 --steps 30000 --batch 48 --separated 0.6
+    python train_frets.py --width 256 --epochs 30
+    python train_frets.py --conventions-only
+
+With more data, watch the printed dev loss: if it is still falling at the end, add steps.
+
+**5. Tune thresholds and evaluate** (dev only while iterating):
+
+    copy $env:CHC_AC_OUT\conventions.json $env:CHC_AC_OUT\conventions.before-tune.json
+    python tune.py --mode sep
+    python eval_generate.py dev --mode sep --chain
+    python eval_generate.py dev --mode true --chain
+
+Compare with the tables below. Keep the tuned thresholds only if they beat the untuned ones on these
+(on the last drum retune they did not). Adopt a new model only if it beats the shipped one on dev, then
+copy the `.onnx` files and `conventions.json` from `CHC_AC_OUT` into `chcompanion/autochart/models/`.
+The **final** set has now been looked at once; a second look is no longer an untouched test, so say so
+when reporting it.
+
+## Iteration log
+
+All numbers: external dev set, true stems, beats estimated from the mix unless said otherwise.
+Onset F = +-50 ms; beat F = +-70 ms.
+
+| # | change | result |
+|---|---|---|
+| 1 | Beat network, no time-stretch augmentation | val loss 0.23, overfits after ~200 steps |
+| 2 | Time-stretch, transposition, EQ, stem-remix augmentation | val loss 0.189; beat F 0.861, downbeat F 0.657 |
+| 3 | Tempo comb tuned (lags 1/2/4 weighted .5/1/.7), DP tightness 100 | beat F 0.874, downbeat F 0.679 |
+| 4 | First drum network | onset F 0.837, kick F 0.59, snare F 0.42 (nps 0.92) |
+| 5 | **Bug**: tempo map shifted every note by a beat when the first beat sat at 0 s | onset F 0.913, kick 0.95, snare 0.88, pads exact 0.63 |
+| 6 | Read Neversoft five-lane drums as Clone Hero's four pro lanes (chartio drops the 5th pad) | fixes Neversoft cymbal/green labels |
+| 7 | Bass/guitar onset networks and first fret networks; thresholds tuned on dev | onset F bass .90, guitar .81; fret moving-motion bass .59, guitar .36 |
+| 8 | Fret features: spectral shift between consecutive notes, longer pitch window; more regularised fret net | dev teacher-forced fret accuracy bass .63, guitar .54 |
+| 9 | Drums: probabilities blended across similar bars | pads exact .635 -> .645 |
+| 10 | Motion weight 3 (bass) / 2.5 (guitar); thresholds retuned | moving-motion bass .70-.78, guitar .63; bass lane .46; guitar onset F .82 |
+| 11 | Neversoft bass: lowest pitches become open notes | open rate 14.2% vs official 14.3% (was 0) |
+| 12 | Separated-stem check (Demucs of the mix, models still trained on true stems only) | onset F drums .89 (true .92), bass .83 (.90), guitar .77 (.82); this is what a user's MP3 gets |
+| 13 | Corpus switched to the official Harmonix/Neversoft fetch (3,184 charts, 602 with stems) in a compact 8-bit cache; test songs excluded again by title+artist; dev songs never trained on | retraining in progress |
+| 14 | Beat network retrained on the official corpus (~300 songs seen by the end of its run; degradation + stem-remix augmentation), downbeat activation weighted up | beat F .874 -> .886, downbeat F .679 -> .70; val loss .189 -> .142 |
+| 15 | Drum network retrained on up to 560 official songs (width 72) | val loss .094 -> .064; same thresholds: onset F true .919 -> .943, separated .891 -> .913 |
+| 16 | Drum thresholds retuned on separated dev stems | true: onset .946, pads exact .704 (was .645); separated: onset .922, pads exact .705 (was .629) |
+| 17 | chartio now converts five-lane drums itself; dropped the workaround of #6 and rebuilt 21 label files (differences only at orange+green hits) | labels match Clone Hero |
+| 18 | Fret networks retrained on 563/574 official songs (427k bass, 492k guitar notes) | dev teacher-forced fret accuracy bass .63 -> .79, guitar .54 -> .67 |
+| 19 | Wider fret network (256), 30 epochs | bass .80, guitar .67 |
+| 20 | Guitar onset network retrained on the official corpus (577 songs, 8000 steps) + thresholds retuned on separated dev | guitar onset F: true .82 -> .862, separated .766 -> .792; fret motion (separated) .54 -> .61 |
+| 21 | Bass onset network retrained on the corpus (5000 steps) + retune | bass onset F: true .90 -> .908, separated .83 -> .848; lane .46 -> .51 true / .47 separated; fret motion .86-.88 |
+| 22 | Full chain audio -> Expert -> reducer scored against official Hard/Medium/Easy (eval --chain) | Easy uses 3 frets, Medium 4, as officials do; orange under-used at Expert (8% vs 17%) |
+| 23 | Bass/guitar onset nets fine-tuned imitating separated stems (full backing, more lost detail) | under 0.2 points change (guitar sep .792 -> .793, bass .848 -> .849): onset nets have plateaued for this data/size |
+| 24 | Per-fret weights so the ends of the neck are used about as much as officials do | guitar orange 5% -> 11% of notes (official 13%), lane accuracy unchanged, within-one-fret .73 -> .70 |
+| 25 | Fret decoding experiments on separated dev (marginal decoding, motion weight, temperature, averaging over repeated bars) | all within 0.6 points of the current decoder: fret choice has plateaued (guitar lane acc .19, within one .71) |
+| 26 | Chord-shape weights and a milder per-fret weight | 3-note chords 4% -> ~11% (official 16%); orange share 8% (official 13%); within-one .70 -> .71 |
+| 27 | Star power and sustains checked against officials (separated dev) | phrases per song within 10%, length 3.8 vs 4.0 beats (GH 7.8 vs 8.0), sustain length ratio 1.00; no change needed |
+| 28 | Drum net fine-tuned imitating separated stems; retuning its thresholds afterwards was rejected (pads exact fell) | pads exact true .704 -> .717, separated .705; yellow/blue/green +.001 to +.012 |
+| 29 | Beat net retrained longer with separated-stem imitation (8000 steps) | beat F .885 -> .895 true, .886 -> .893 separated; downbeat +.01. Final model set |
+
+## Final results (model set of #29; final evaluated once, nothing tuned afterwards)
+
+40 songs per set (20 Harmonix, 20 Neversoft), Expert, beats estimated from the mix.
+
+| metric | dev true | dev separated | final true | final separated |
+|---|---|---|---|---|
+| beat beat_F | 0.895 | 0.893 | 0.863 | 0.863 |
+| beat downbeat_F | 0.712 | 0.706 | 0.738 | 0.732 |
+| drums onset_F | 0.945 | 0.922 | 0.948 | 0.939 |
+| drums nps_ratio | 0.980 | 0.954 | 0.977 | 0.945 |
+| drums kick_F | 0.968 | 0.964 | 0.940 | 0.936 |
+| drums snare_F | 0.914 | 0.898 | 0.919 | 0.908 |
+| drums yellow_F | 0.808 | 0.758 | 0.806 | 0.794 |
+| drums blue_F | 0.595 | 0.552 | 0.576 | 0.526 |
+| drums green_F | 0.730 | 0.693 | 0.680 | 0.662 |
+| drums cymbal_acc | 0.990 | 0.989 | 0.993 | 0.989 |
+| drums exact_pads | 0.714 | 0.706 | 0.685 | 0.676 |
+| bass onset_F | 0.909 | 0.848 | 0.921 | 0.862 |
+| bass nps_ratio | 1.100 | 0.984 | 1.076 | 1.002 |
+| bass lane_acc | 0.472 | 0.466 | 0.521 | 0.495 |
+| bass within1 | 0.811 | 0.794 | 0.867 | 0.846 |
+| bass motion | 0.881 | 0.856 | 0.898 | 0.872 |
+| bass motion_moving | 0.796 | 0.758 | 0.836 | 0.809 |
+| bass sus_rate | 0.135 | 0.145 | 0.147 | 0.174 |
+| bass sus_ref | 0.134 | 0.134 | 0.137 | 0.137 |
+| bass open_rate | 0.074 | 0.082 | 0.065 | 0.061 |
+| bass open_ref | 0.068 | 0.068 | 0.075 | 0.075 |
+| guitar onset_F | 0.860 | 0.789 | 0.888 | 0.809 |
+| guitar nps_ratio | 1.003 | 1.013 | 0.988 | 0.995 |
+| guitar lane_acc | 0.235 | 0.189 | 0.278 | 0.224 |
+| guitar within1 | 0.751 | 0.711 | 0.790 | 0.722 |
+| guitar motion | 0.704 | 0.608 | 0.729 | 0.618 |
+| guitar motion_moving | 0.637 | 0.532 | 0.712 | 0.585 |
+| guitar chord_rate | 0.303 | 0.269 | 0.231 | 0.199 |
+| guitar chord_ref | 0.307 | 0.307 | 0.296 | 0.296 |
+| guitar sus_rate | 0.147 | 0.145 | 0.151 | 0.153 |
+| guitar sus_ref | 0.148 | 0.148 | 0.136 | 0.136 |
+
+### harmonix
+
+| metric | dev true | dev separated | final true | final separated |
+|---|---|---|---|---|
+| beat F | 0.855 | 0.850 | 0.901 | 0.901 |
+| downbeat F | 0.712 | 0.700 | 0.746 | 0.746 |
+| drums onset F | 0.944 | 0.910 | 0.952 | 0.944 |
+| drums pads exact | 0.648 | 0.638 | 0.618 | 0.606 |
+| bass onset_F | 0.924 | 0.844 | 0.948 | 0.887 |
+| bass lane_acc | 0.447 | 0.425 | 0.553 | 0.496 |
+| bass motion | 0.899 | 0.848 | 0.895 | 0.859 |
+| bass open_rate | 0.000 | 0.000 | 0.000 | 0.000 |
+| guitar onset_F | 0.879 | 0.793 | 0.924 | 0.827 |
+| guitar lane_acc | 0.245 | 0.199 | 0.280 | 0.230 |
+| guitar motion | 0.698 | 0.591 | 0.721 | 0.608 |
+| guitar chord_rate | 0.259 | 0.217 | 0.193 | 0.164 |
+
+### neversoft
+
+| metric | dev true | dev separated | final true | final separated |
+|---|---|---|---|---|
+| beat F | 0.929 | 0.929 | 0.824 | 0.823 |
+| downbeat F | 0.711 | 0.711 | 0.730 | 0.719 |
+| drums onset F | 0.947 | 0.932 | 0.944 | 0.933 |
+| drums pads exact | 0.775 | 0.767 | 0.758 | 0.752 |
+| bass onset_F | 0.893 | 0.851 | 0.894 | 0.836 |
+| bass lane_acc | 0.498 | 0.510 | 0.488 | 0.494 |
+| bass motion | 0.860 | 0.863 | 0.901 | 0.886 |
+| bass open_rate | 0.151 | 0.169 | 0.126 | 0.125 |
+| guitar onset_F | 0.842 | 0.786 | 0.849 | 0.790 |
+| guitar lane_acc | 0.226 | 0.181 | 0.276 | 0.217 |
+| guitar motion | 0.710 | 0.625 | 0.739 | 0.631 |
+| guitar chord_rate | 0.342 | 0.317 | 0.271 | 0.237 |
+
+### Full chain: audio -> Expert -> reducer, against the official lower difficulties (onset F)
+
+Last two columns: the same reducer fed the official Expert (dev, final), i.e. what a perfect Expert would give.
+
+| part | dev true | dev sep | final true | final sep | dev from official | final from official |
+|---|---|---|---|---|---|---|
+| drums expert | 0.945 | 0.922 | 0.948 | 0.939 | - | - |
+| drums hard | 0.904 | 0.891 | 0.915 | 0.910 | 0.942 | 0.960 |
+| drums medium | 0.903 | 0.897 | 0.914 | 0.908 | 0.944 | 0.939 |
+| drums easy | 0.887 | 0.879 | 0.880 | 0.881 | 0.919 | 0.910 |
+| bass expert | 0.909 | 0.848 | 0.921 | 0.862 | - | - |
+| bass hard | 0.859 | 0.818 | 0.863 | 0.828 | 0.920 | 0.924 |
+| bass medium | 0.821 | 0.772 | 0.830 | 0.802 | 0.903 | 0.898 |
+| bass easy | 0.791 | 0.747 | 0.754 | 0.728 | 0.867 | 0.839 |
+| guitar expert | 0.860 | 0.789 | 0.888 | 0.809 | - | - |
+| guitar hard | 0.799 | 0.737 | 0.819 | 0.751 | 0.893 | 0.887 |
+| guitar medium | 0.752 | 0.697 | 0.774 | 0.693 | 0.883 | 0.863 |
+| guitar easy | 0.706 | 0.656 | 0.689 | 0.608 | 0.836 | 0.796 |
+
+## Lead/rhythm split (rhythm set, separated stems; evaluation only)
+
+```
+sep stems: 37 songs; official lead and rhythm differ in 27; stem wide enough to split in 37
+split lead     onset_F=0.665 nps_ratio=0.571 lane_acc=0.289 motion=0.621 chord_rate=0.014 chord_ref=0.231
+split rhythm   onset_F=0.852 nps_ratio=0.954 lane_acc=0.309 motion=0.693 chord_rate=0.449 chord_ref=0.277
+single lead    onset_F=0.859 nps_ratio=0.926 lane_acc=0.351 motion=0.695 chord_rate=0.185 chord_ref=0.231
+single rhythm  onset_F=0.848 nps_ratio=0.976 lane_acc=0.344 motion=0.692 chord_rate=0.185 chord_ref=0.277
+```
+
+The split does **not** beat writing the single transcription for both parts: the split lead loses about a third of the notes
+(onset F .67 vs .86) and the split rhythm is over-chorded (.45 vs .28) with no better fret agreement. It stays off by default
+(`split_guitar=False`) and should be offered as experimental or removed from the UI. Nothing was tuned on this set.
+
+## Known weaknesses
+
+* Guitar fret choice: exact fret .19-.28, within one .71-.80; contour direction .59-.73. Orange is used less than officials do.
+* Drums: blue and green tom/cymbal lanes are weak (F .53-.73); Neversoft blue cymbals are never placed.
+* Beats: F about .86-.89, downbeat about .71-.74; some songs come out at half or double tempo, or 1.5x.
+* Separated stems (a user's MP3) cost about .06 onset F on bass and .07-.08 on guitar.
+* Lower difficulties: Easy and Medium hold too many sustains (about .29 vs .11-.18 official on Easy, also from an
+  official Expert, so it is the reducer); guitar Easy keeps about 15-20% too many notes.
+* The held-out 20% of the library has not been evaluated on its own.
+* Onset nets stopped improving at this size and corpus (#23); the next step is the bigger GPU retrain above.

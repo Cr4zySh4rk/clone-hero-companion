@@ -122,19 +122,21 @@ class Job:
     work_step: str = ""            # the last real step (not a cool-down notice), for error messages
     cooldowns: int = 0             # cool-downs this job has already waited through
     video_added: bool = False      # the run put a video into the song (the UI then reminds about Scan Songs)
+    output: str | None = None      # id of the library song the job made or changed (auto-chart)
 
     def public(self) -> dict:
         return {"id": self.id, "kind": self.kind, "title": self.title, "songId": self.song_id,
                 "status": self.status, "step": self.step, "result": self.result, "error": self.error,
                 "priority": self.priority, "created": self.created, "started": self.started,
-                "finished": self.finished, "videoAdded": self.video_added}
+                "finished": self.finished, "videoAdded": self.video_added,
+                **({"output": self.output, "source": self.options.get("source")} if self.kind == "autochart" else {})}
 
 
 class JobManager:
     def __init__(self, runner, workers: int | None = None, busy=None, on_change=None,
                  conversion_slots: int | None = None):
         """runner(job, progress) does the work and returns a result string.
-        busy(job) -> True while the job's song is in use (playing)."""
+        busy(job) -> True while the job's song is in use (playing), or a message saying what it waits for."""
         self.runner = runner
         self.busy = busy or (lambda job: False)
         self.on_change = on_change or (lambda job: None)
@@ -287,10 +289,11 @@ class JobManager:
                         left = int(j.not_before - time.time() + 0.999)
                         j.status, j.step = "waiting", _("job.wait_cooldown", time=f"{left // 60}:{left % 60:02d}")
                         continue
-                    if self.busy(j):
+                    why = self.busy(j)
+                    if why:
                         deferred.append((prio, order, jid))
                         if j.status != "waiting":
-                            j.status, j.step = "waiting", _("job.wait_playing")
+                            j.status, j.step = "waiting", why if isinstance(why, str) else _("job.wait_playing")
                         continue
                     job = j
                     break

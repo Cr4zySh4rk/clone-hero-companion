@@ -1,0 +1,31 @@
+"""Run a repo evaluation script against a chosen folder of separated stems and reducer.
+
+    python eval_one.py <sep folder under data/> <eval_generate|eval_split> [their arguments]
+"""
+from __future__ import annotations
+
+import os
+import runpy
+import sys
+from pathlib import Path
+
+import common as K
+
+sep_name, script, *rest = sys.argv[1:]
+K.import_app()
+import gen_data as G  # noqa: E402
+from chcompanion.autochart import reduce as R  # noqa: E402
+
+
+def sep_dir(song: dict):
+    d = K.DATA / sep_name / song["key"]
+    return d if (d / "done").exists() and (d / "other.opus").exists() else None
+
+
+G.sep_dir = sep_dir
+if sep_name != "sep":            # gen_data.py may have cached features of the other separator
+    G.CACHE = K.WORK / f"cache_{sep_name}"
+if os.environ.get("WINKIT_REDUCER"):
+    R.MODEL_PATH = Path(os.environ["WINKIT_REDUCER"])
+sys.argv = [script, *rest]
+runpy.run_path(str(K.APP / "scripts" / "autochart" / f"{script}.py"), run_name="__main__")

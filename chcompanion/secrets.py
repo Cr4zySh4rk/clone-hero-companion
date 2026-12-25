@@ -1,4 +1,5 @@
-"""Small secret store in the operating system's own secure storage (service "CloneHeroCompanion").
+"""Small secret store in the operating system's own secure storage (service "CloneHeroCompanion";
+beta builds use "CloneHeroCompanionBeta", so neither app sees the other's secrets).
 
     get(name) -> str | None      set(name, value) -> bool      delete(name) -> None
 
@@ -23,9 +24,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import APP_ID
+
 log = logging.getLogger(__name__)
 
-SERVICE = "CloneHeroCompanion"
+SERVICE = APP_ID
 _TIMEOUT = 15
 
 

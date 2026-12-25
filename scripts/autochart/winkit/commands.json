@@ -1,0 +1,340 @@
+{
+ "_help": "Jobs are lists of steps run in order. A step without 'always' is skipped once it has succeeded with the same command, settings, data and 'after' steps (--force repeats). Tokens: the vars below (environment / settings.bat overrides them) and {py} {app} {kit} {winkit} {data} {work} {models}=models_new {device}. An '{EXTRA_x}' argument of its own is split into several. Step keys: enabled, optional, required, always, env.",
+ "vars": {
+  "STEM_BUDGET_GB": 90,
+  "KEEP_FREE_GB": 8,
+  "FT_STEPS": 30000,
+  "FT_HOURS": 5,
+  "FT_BATCH": 6,
+  "FT_LR": "5e-5",
+  "FT_REMIX": 0.5,
+  "FT_WORKERS": 10,
+  "FT_SAVE": 500,
+  "FT_VAL": 1500,
+  "FT_VAL_SECONDS": 30,
+  "SEP_MODEL": "auto",
+  "SEP_BATCH": 8,
+  "SEP_HALF": 1,
+  "CACHE_JOBS": 8,
+  "KEEP_SEP": 0,
+  "BEAT_STEPS": 40000,
+  "BEAT_WIDTH": 128,
+  "DRUMS_STEPS": 40000,
+  "DRUMS_WIDTH": 128,
+  "BASS_STEPS": 30000,
+  "BASS_WIDTH": 112,
+  "GUITAR_STEPS": 30000,
+  "GUITAR_WIDTH": 112,
+  "BATCH": 48,
+  "THREADS": 4,
+  "WORKERS": 8,
+  "FRET_WIDTH": 256,
+  "FRET_EPOCHS": 30,
+  "FRET_BATCH": 1024,
+  "EXTRA_TRAIN": "",
+  "DRUMS_SEPARATED": 0.4,
+  "BASS_SEPARATED": 0.6,
+  "GUITAR_SEPARATED": 0.6
+ },
+ "run_all": [
+  "fetch",
+  "finetune_demucs",
+  "separate",
+  "train_generator",
+  "train_reducer",
+  "evaluate",
+  "export_demucs",
+  "pack"
+ ],
+ "required_jobs": [
+  "fetch",
+  "separate"
+ ],
+ "jobs": {
+  "fetch": [
+   {
+    "name": "fetch",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/fetch.py"
+    ]
+   }
+  ],
+  "finetune_demucs": [
+   {
+    "name": "finetune_demucs",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/finetune.py"
+    ]
+   }
+  ],
+  "separate": [
+   {
+    "name": "separate",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/separate_gpu.py"
+    ],
+    "env": {
+     "OMP_NUM_THREADS": "1"
+    }
+   }
+  ],
+  "train_generator": [
+   {
+    "name": "cache_true",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/corpus.py"
+    ]
+   },
+   {
+    "name": "cache_dev",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/gen_data.py",
+     "dev"
+    ]
+   },
+   {
+    "name": "conventions",
+    "after": [
+     "cache_true"
+    ],
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_frets.py",
+     "--conventions-only"
+    ]
+   },
+   {
+    "name": "train_beat",
+    "after": [
+     "cache_dev",
+     "cache_true"
+    ],
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "beat",
+     "--steps",
+     "{BEAT_STEPS}",
+     "--width",
+     "{BEAT_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "train_drums",
+    "after": [
+     "cache_dev",
+     "cache_true"
+    ],
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "drums",
+     "--steps",
+     "{DRUMS_STEPS}",
+     "--width",
+     "{DRUMS_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{DRUMS_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "train_bass",
+    "after": [
+     "cache_dev",
+     "cache_true"
+    ],
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "bass",
+     "--steps",
+     "{BASS_STEPS}",
+     "--width",
+     "{BASS_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{BASS_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "train_guitar",
+    "after": [
+     "cache_dev",
+     "cache_true"
+    ],
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "guitar",
+     "--steps",
+     "{GUITAR_STEPS}",
+     "--width",
+     "{GUITAR_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{GUITAR_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "train_frets",
+    "after": [
+     "cache_true"
+    ],
+    "env": {
+     "CHC_AC_FRET_BATCH": "{FRET_BATCH}",
+     "CHC_AC_THREADS": "{THREADS}"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_frets.py",
+     "--width",
+     "{FRET_WIDTH}",
+     "--epochs",
+     "{FRET_EPOCHS}"
+    ]
+   },
+   {
+    "name": "keep_untuned",
+    "after": [
+     "train_beat",
+     "train_drums",
+     "train_bass",
+     "train_guitar",
+     "train_frets",
+     "conventions"
+    ],
+    "cmd": [
+     "{py}",
+     "-c",
+     "import shutil; shutil.copyfile(r'{models}/conventions.json', r'{models}/conventions.before-tune.json')"
+    ]
+   },
+   {
+    "name": "tune",
+    "after": [
+     "train_beat",
+     "train_drums",
+     "train_bass",
+     "train_guitar",
+     "train_frets",
+     "conventions",
+     "keep_untuned"
+    ],
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/eval_one.py",
+     "sep",
+     "tune",
+     "--mode",
+     "sep"
+    ]
+   }
+  ],
+  "train_reducer": [
+   {
+    "name": "train_reducer",
+    "env": {
+     "OMP_NUM_THREADS": "1"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_reducer.py",
+     "{data}/charts",
+     "--official",
+     "{data}/official/charts",
+     "--external",
+     "{data}/external",
+     "--work",
+     "{work}/reducer",
+     "--out",
+     "{models}/reducer.json"
+    ]
+   }
+  ],
+  "evaluate": [
+   {
+    "name": "evaluate",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/evaluate.py",
+     "{EXTRA_args}"
+    ]
+   }
+  ],
+  "export_demucs": [
+   {
+    "name": "export_demucs",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/export6s.py"
+    ]
+   }
+  ],
+  "pack": [
+   {
+    "name": "pack",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/pack.py"
+    ]
+   }
+  ]
+ }
+}

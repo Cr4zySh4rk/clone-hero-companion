@@ -1254,6 +1254,14 @@ def _set_ini(song: Song, key: str, value) -> None:
     song.meta[key] = str(value)
 
 
+def _keep_added(store: Store, song: Song, rebuilt: bytes, current: bytes | None) -> bytes:
+    """A chart rebuilt from its backup keeps the auto-charted parts added to the song since (see autochart)."""
+    if current is None or not store.song(song.key).get("autochart_parts"):
+        return rebuilt
+    from .autochart.service import keep_added_parts
+    return keep_added_parts(rebuilt, current)
+
+
 def resync(song: Song, yt: YouTube, store: Store, progress=None) -> dict:
     """Apply changed video/lyrics offsets to a song that is already set up, without
     downloading the video again when only video_start_time has to change."""
@@ -1299,24 +1307,28 @@ def resync(song: Song, yt: YouTube, store: Store, progress=None) -> dict:
                     if orig:
                         onames = {n.lower(): n for n in orig.files}
                         if "notes.mid" in onames:
-                            files[names["notes.mid"]] = midi_with_lyrics(orig.read(onames["notes.mid"]),
-                                                                         entry["lines"], song.delay_s, off_l)
+                            files[names["notes.mid"]] = _keep_added(store, song, midi_with_lyrics(
+                                orig.read(onames["notes.mid"]), entry["lines"], song.delay_s, off_l),
+                                src.read(names["notes.mid"]))
                         elif "notes.chart" in onames:
-                            files[names["notes.chart"]] = chart_with_lyrics(
+                            files[names["notes.chart"]] = _keep_added(store, song, chart_with_lyrics(
                                 orig.read(onames["notes.chart"]).decode("utf-8-sig", "replace"),
-                                entry["lines"], song.delay_s, off_l).encode("utf-8")
+                                entry["lines"], song.delay_s, off_l).encode("utf-8"), src.read(names["notes.chart"]))
                         write_sng(str(song.path), dict(src.metadata), files, src=src)
                         result["lyrics"] = "moved"
                 else:
                     mid, chart = song.path / ("notes.mid" + BACKUP), song.path / ("notes.chart" + BACKUP)
                     if mid.exists():
-                        _atomic_write(song.path / "notes.mid",
-                                      midi_with_lyrics(mid.read_bytes(), entry["lines"], song.delay_s, off_l))
+                        cur = song.path / "notes.mid"
+                        _atomic_write(cur, _keep_added(store, song, midi_with_lyrics(
+                            mid.read_bytes(), entry["lines"], song.delay_s, off_l),
+                            cur.read_bytes() if cur.is_file() else None))
                         result["lyrics"] = "moved"
                     elif chart.exists():
-                        _atomic_write(song.path / "notes.chart", chart_with_lyrics(
+                        cur = song.path / "notes.chart"
+                        _atomic_write(cur, _keep_added(store, song, chart_with_lyrics(
                             chart.read_bytes().decode("utf-8-sig", "replace"), entry["lines"], song.delay_s,
-                            off_l).encode("utf-8"))
+                            off_l).encode("utf-8"), cur.read_bytes() if cur.is_file() else None))
                         result["lyrics"] = "moved"
                 if result["lyrics"]:
                     store.update_song(song.key, lyrics_offset_written=off_l)

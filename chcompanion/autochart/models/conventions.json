@@ -1,0 +1,118 @@
+{
+ "harmonix": {
+  "guitar": {
+   "sp_every": 72.7,
+   "sp_beats": 4.0,
+   "sustain_gap": 0.25,
+   "sustain_min": 0.25,
+   "onset_threshold": 0.52,
+   "chord_threshold": 0.65,
+   "sustain_threshold": 0.6,
+   "open_threshold": 0.5,
+   "motion_weight": 1.2,
+   "fret_bias": [
+    0.94,
+    0.94,
+    0.96,
+    1.04,
+    1.25
+   ],
+   "shape_bias": [
+    1.0,
+    0.93,
+    1.6,
+    1.6
+   ]
+  },
+  "bass": {
+   "sp_every": 67.4,
+   "sp_beats": 4.0,
+   "sustain_gap": 0.25,
+   "sustain_min": 0.496,
+   "onset_threshold": 0.22,
+   "chord_threshold": 0.85,
+   "sustain_threshold": 0.7,
+   "open_threshold": 0.5,
+   "motion_weight": 0.0,
+   "fret_bias": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.1
+   ]
+  },
+  "drums": {
+   "sp_every": 87.5,
+   "sp_beats": 4.0,
+   "class_thresholds": [
+    0.4,
+    0.25,
+    0.12,
+    0.7,
+    0.25,
+    0.12,
+    0.25,
+    0.6
+   ]
+  }
+ },
+ "neversoft": {
+  "guitar": {
+   "sp_every": 94.1,
+   "sp_beats": 8.0,
+   "sustain_gap": 0.0,
+   "sustain_min": 0.496,
+   "onset_threshold": 0.52,
+   "chord_threshold": 0.55,
+   "sustain_threshold": 0.4,
+   "open_threshold": 0.5,
+   "motion_weight": 1.2,
+   "fret_bias": [
+    0.94,
+    0.94,
+    0.96,
+    1.04,
+    1.25
+   ],
+   "shape_bias": [
+    1.0,
+    0.93,
+    1.6,
+    1.6
+   ]
+  },
+  "bass": {
+   "sp_every": 90.5,
+   "sp_beats": 8.0,
+   "sustain_gap": 0.0,
+   "sustain_min": 0.496,
+   "onset_threshold": 0.38,
+   "chord_threshold": 0.85,
+   "sustain_threshold": 0.4,
+   "open_threshold": 0.8,
+   "motion_weight": 0.0,
+   "fret_bias": [
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.1
+   ]
+  },
+  "drums": {
+   "sp_every": 120.9,
+   "sp_beats": 4.0,
+   "class_thresholds": [
+    0.5,
+    0.5,
+    0.8,
+    0.7,
+    0.4,
+    0.7,
+    0.25,
+    0.32
+   ]
+  }
+ }
+}
