@@ -104,41 +104,129 @@ def read(path, start: float, span: float) -> np.ndarray:
     return x[:, :SEGMENT]
 
 
+def _decode(path) -> np.ndarray:
+    """A whole stem file as (2, n) float32 at 44.1 kHz (ffmpeg decodes and resamples in one pass)."""
+    ff = os.environ.get("CHC_FFMPEG") or "ffmpeg"
+    r = subprocess.run([ff, "-v", "error", "-nostdin", "-i", str(path), "-ac", "2", "-ar", str(SR), "-f", "f32le", "-"],
+                       capture_output=True, check=True)
+    return np.frombuffer(r.stdout, np.float32).reshape(-1, 2).T
+
+
+def _song_segments(track, seed: int, per_song: int) -> list:
+    """Decode one song once, then cut several random training segments out of it (float16)."""
+    rng = random.Random(seed)
+    stems = {}
+    for src in SOURCES:
+        parts = [_decode(p) for p in track.targets.get(src, ())]
+        if parts:
+            n = max(x.shape[1] for x in parts)
+            acc = np.zeros((2, n), np.float32)
+            for x in parts:
+                acc[:, :x.shape[1]] += x
+            stems[src] = acc
+    n = max((x.shape[1] for x in stems.values()), default=0)
+    if n < SEGMENT:
+        return []
+    k = max(2, min(per_song, n // SEGMENT))
+    out = []
+    for _ in range(k * 2):
+        if len(out) >= k:
+            break
+        a = rng.randrange(0, n - SEGMENT + 1)
+        seg = np.zeros((len(SOURCES), 2, SEGMENT), np.float32)
+        for i, src in enumerate(SOURCES):
+            x = stems.get(src)
+            if x is not None and x.shape[1] > a:
+                piece = x[:, a:a + SEGMENT]
+                seg[i, :, :piece.shape[1]] = piece
+        if np.sqrt((seg.sum(0) ** 2).mean()) > 1e-3:              # not silence
+            out.append(seg.astype(np.float16))
+    return out
+
+
+def _worker(tracks, weights, seed, per_song, q):
+    """Process: keep decoding random songs and handing their segments to the trainer."""
+    rng = random.Random(seed)
+    while True:
+        t = rng.choices(tracks, weights)[0]
+        try:
+            for seg in _song_segments(t, rng.randrange(1 << 30), per_song):
+                q.put(seg)
+        except Exception as e:  # noqa: BLE001 - a broken file: skip the song
+            q.put(("error", str(e)[:200]))
+
+
 class Loader:
-    """Batches of random segments, made by threads."""
+    """Batches of random segments drawn from a pool in RAM that worker processes keep refilling.
+
+    Each worker decodes a whole song once (all stems, resampled by ffmpeg) and cuts FT_PER_SONG random
+    segments from it, so the GPU no longer waits on per-step seeks and resampling. A segment is used
+    up to FT_REUSE times (with the random gain/sign/remix augmentation applied each time) before it is
+    replaced by a fresh one."""
 
     def __init__(self, tracks: list, batch: int, threads: int, seed: int):
-        self.tracks, self.batch = tracks, batch
-        self.weights = [min(t.seconds, 600) for t in tracks]
-        self.queue: queue.Queue = queue.Queue(maxsize=4)
-        for i in range(threads):
-            threading.Thread(target=self.work, args=(random.Random(seed * 100 + i),), daemon=True).start()
+        import multiprocessing as mp
+        self.batch = batch
+        self.pool_size = K.knob("FT_POOL", int) if _has_knob("FT_POOL") else 320
+        self.reuse = K.knob("FT_REUSE", int) if _has_knob("FT_REUSE") else 3
+        per_song = K.knob("FT_PER_SONG", int) if _has_knob("FT_PER_SONG") else 8
+        workers = max(1, threads)
+        weights = [min(t.seconds, 600) for t in tracks]
+        ctx = mp.get_context("spawn")
+        self.q = ctx.Queue(maxsize=96)
+        self.procs = [ctx.Process(target=_worker, args=(tracks, weights, seed * 1000 + i, per_song, self.q), daemon=True)
+                      for i in range(workers)]
+        for p in self.procs:
+            p.start()
+        self.pool, self.uses, self.rng = [], [], random.Random(seed)
+        K.log(f"loader: {workers} decoding processes, pool of {self.pool_size} segments, "
+              f"{per_song} per song, each used up to {self.reuse}x")
+        self._fill(min(self.pool_size, max(batch * 8, 32)), block=True)
+        K.log(f"loader: pool ready ({len(self.pool)} segments)")
 
-    def one(self, rng) -> np.ndarray:
-        for attempt in range(6):
-            try:
-                x = rng.choices(self.tracks, self.weights)[0].segment(rng)
-            except Exception as e:  # noqa: BLE001 - a broken file
-                if attempt == 5:
-                    raise
-                K.log(f"loader: {e}")
-                continue
-            if np.sqrt((x.sum(0) ** 2).mean()) > 1e-3:          # not silence
-                return x
-        return x
+    def _take(self, block: bool) -> bool:
+        try:
+            item = self.q.get(block=block, timeout=600 if block else None)
+        except queue.Empty:
+            return False
+        if isinstance(item, tuple):
+            K.log(f"loader: skipped a song: {item[1]}")
+            return True
+        if len(self.pool) < self.pool_size:
+            self.pool.append(item); self.uses.append(0)
+        else:                                   # replace the most-used segment
+            i = max(range(len(self.uses)), key=self.uses.__getitem__)
+            self.pool[i], self.uses[i] = item, 0
+        return True
 
-    def work(self, rng):
-        while True:
-            try:
-                self.queue.put(np.stack([self.one(rng) for _ in range(self.batch)]))
-            except Exception as e:  # noqa: BLE001 - surface it in the training loop
-                self.queue.put(e)
+    def _fill(self, target: int, block: bool) -> None:
+        while len(self.pool) < target:
+            self._take(block=True)
 
     def next(self) -> np.ndarray:
-        b = self.queue.get()
-        if isinstance(b, Exception):
-            raise b
-        return b
+        while True:                             # take whatever the workers have ready, without waiting
+            try:
+                if not self._take(block=False):
+                    break
+            except queue.Empty:
+                break
+        fresh = [i for i in range(len(self.pool)) if self.uses[i] < self.reuse]
+        while len(fresh) < self.batch:          # everything used up: wait for new segments
+            self._take(block=True)
+            fresh = [i for i in range(len(self.pool)) if self.uses[i] < self.reuse]
+        pick = self.rng.sample(fresh, self.batch)
+        for i in pick:
+            self.uses[i] += 1
+        return np.stack([self.pool[i] for i in pick]).astype(np.float32)
+
+
+def _has_knob(name: str) -> bool:
+    if os.environ.get(name):
+        return True
+    try:
+        return name in json.loads((K.HERE / "commands.json").read_text(encoding="utf-8"))["vars"]
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def augment(x, remix: float):

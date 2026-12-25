@@ -8,7 +8,7 @@
   "FT_BATCH": 6,
   "FT_LR": "5e-5",
   "FT_REMIX": 0.5,
-  "FT_WORKERS": 10,
+  "FT_WORKERS": 12,
   "FT_SAVE": 500,
   "FT_VAL": 1500,
   "FT_VAL_SECONDS": 30,
@@ -34,7 +34,10 @@
   "EXTRA_TRAIN": "",
   "DRUMS_SEPARATED": 0.4,
   "BASS_SEPARATED": 0.6,
-  "GUITAR_SEPARATED": 0.6
+  "GUITAR_SEPARATED": 0.6,
+  "FT_POOL": 320,
+  "FT_REUSE": 3,
+  "FT_PER_SONG": 8
  },
  "run_all": [
   "fetch",
