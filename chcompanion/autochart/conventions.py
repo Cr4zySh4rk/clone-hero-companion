@@ -23,6 +23,7 @@ DEFAULTS = {
     "open_percentile": 2.0,    # pitches this low (or half a semitone above) become open notes
     "sp_beats": 4.0,           # length of a star power phrase
     "sp_every": 75.0,          # notes per phrase
+    "shape_beta": 0.0,         # density shaping of the onset curve (density.activity_gain)
 }
 STYLE_DEFAULTS = {
     "harmonix": {"*": {}},

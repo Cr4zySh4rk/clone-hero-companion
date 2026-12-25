@@ -14,7 +14,8 @@ from . import net
 from .beats import BeatGrid
 from .chartio import KICK, Note
 from .conventions import convention
-from .grid import fine_time, pick_peaks, repeat_smooth, snap
+from .density import activity_gain
+from .grid import beat_position, fine_time, pick_peaks, repeat_smooth, snap
 
 REPEAT = (0.3, 0.6)          # blend with similar bars: amount, minimum similarity (tuned on dev)
 
@@ -56,6 +57,10 @@ def decode(prob: np.ndarray, grid: BeatGrid, style: str = "harmonix", params: di
     thr = thresholds(style, params)
     rel = prob / thr
     curve = rel.max(axis=1)
+    beta = {**convention(style, "drums"), **(params or {})}["shape_beta"]
+    if beta and len(grid.beats) > 1:
+        frame_beats = beat_position(np.arange(len(curve)) / F.FPS, grid.beats)
+        curve = curve * activity_gain(curve, 1.0, frame_beats, beta, beats_per_bar=grid.beats_per_bar)
     peaks = pick_peaks(curve, 1.0, 3)
     if not len(peaks):
         return []

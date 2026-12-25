@@ -18,6 +18,7 @@ from . import net
 from .beats import TICKS_PER_BEAT, BeatGrid, onset_envelope
 from .chartio import OPEN, Note
 from .conventions import convention
+from .density import activity_gain
 from .grid import beat_position, fine_time, pick_peaks, snap
 
 PITCH_RANGE = {"bass": (28, 62), "guitar": (40, 88)}
@@ -218,7 +219,9 @@ def events(prob: np.ndarray, grid: BeatGrid, instrument: str, style: str, params
     """Ticks, sustain lengths and chord/open decisions from the frame probabilities."""
     c = {**convention(style, instrument), **(params or {})}
     curve = prob[:, 0]
-    peaks = pick_peaks(curve, c["onset_threshold"], c.get("spacing", 3))
+    gain = activity_gain(curve, c["onset_threshold"], beat_position(np.arange(len(curve)) / F.FPS, grid.beats),
+                         c["shape_beta"], beats_per_bar=grid.beats_per_bar)
+    peaks = pick_peaks(curve * gain, c["onset_threshold"], c.get("spacing", 3))
     if not len(peaks):
         e = np.zeros(0)
         return {"ticks": e.astype(np.int64), "length": e.astype(np.int64), "chord": e.astype(bool),

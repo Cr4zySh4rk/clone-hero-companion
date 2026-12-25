@@ -536,8 +536,13 @@ def reduce_all(expert_notes: list, instrument: str, chart: Chart, style: str = "
     expert = [n for n in expert_notes if n.lanes]
     if not expert:
         return {d: [] for d in targets}
+    def finish(notes, diff):
+        from . import density, grammar  # late: they are built on this module's siblings
+        notes = density.limit_sustains(notes, expert, instrument, diff, style)
+        return grammar.clean(notes, instrument, diff, style, chart.resolution)
+
     if model is None:
-        return {d: baseline_reduce(expert, instrument, chart, d) for d in targets}
+        return {d: finish(baseline_reduce(expert, instrument, chart, d), d) for d in targets}
     ctx = Context(expert, instrument, chart)
     prob = predict_keep(model, ctx, style)
     out, within = {}, None
@@ -545,7 +550,7 @@ def reduce_all(expert_notes: list, instrument: str, chart: Chart, style: str = "
         kept = choose_notes(model, ctx, prob[diff], diff, style, within)
         within = {ctx.ticks[i] for i in kept}
         if diff in targets:
-            out[diff] = _finish(ctx, kept, assign_lanes(model, ctx, kept, diff, style), diff)
+            out[diff] = finish(_finish(ctx, kept, assign_lanes(model, ctx, kept, diff, style), diff), diff)
     return out
 
 

@@ -17,7 +17,7 @@ import numpy as np
 
 from .. import cancel as _cancel
 from . import beats as _beats
-from . import chartio, drums, features as F, pitched, reduce, starpower
+from . import chartio, drums, features as F, grammar, hopo, pitched, reduce, starpower
 from .chartio import CHART_RESOLUTION, DIFFICULTIES, INSTRUMENTS, Chart, Note
 from .conventions import convention
 from .separate import decode_audio
@@ -180,6 +180,10 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
         step(0.95, "Making easier difficulties")
         lower = [d for d in DIFFICULTIES[:3] if d in difficulties]
 
+        def finish(notes, inst, diff):
+            notes = grammar.clean(notes, inst, diff, style, chart.resolution)
+            return hopo.apply(notes, chart, inst, diff, style)
+
         def all_levels(notes, inst):
             out = {}
             if "expert" in difficulties:
@@ -187,15 +191,17 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
             if lower and notes:
                 made = reduce.reduce_all(notes, inst, chart, style, tuple(lower))
                 out.update({d: n for d, n in made.items() if n})
-            return out
+            # HOPO flags come last: the reducer reads the Expert flags
+            return {d: finish(n, inst, d) for d, n in out.items()}
 
         for inst, notes in expert.items():
-            notes = _retime(notes, chart.resolution)
+            notes = grammar.clean(_retime(notes, chart.resolution), inst, "expert", style, chart.resolution)
             if not notes:
                 continue
             for diff, n in all_levels(notes, inst).items():
                 chart.parts[(inst, diff)] = n
             sp = add_star_power(notes, chart.resolution, style, inst, chart)
+            sp = grammar.clean_star_power(sp, notes)
             if sp:
                 chart.star_power[inst] = sp
         if rhythm:

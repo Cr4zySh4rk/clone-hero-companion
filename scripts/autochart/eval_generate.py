@@ -20,7 +20,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_data as G  # noqa: E402
 from chcompanion.autochart import beats as B  # noqa: E402
-from chcompanion.autochart import chartio, drums, net, pitched, reduce  # noqa: E402
+from chcompanion.autochart import grammar, hopo  # noqa: E402
+from chcompanion.autochart import chartio, density, drums, net, pitched, reduce  # noqa: E402
 from chcompanion.autochart.separate import decode_audio  # noqa: E402
 from chcompanion.autochart import starpower  # noqa: E402
 
@@ -136,6 +137,45 @@ def row(inst: str, c: Counter) -> dict:
     return out
 
 
+def gen_chart(grid: B.BeatGrid) -> chartio.Chart:
+    """An empty chart on the estimated beat grid."""
+    tempos, _first = grid.tempo_map()
+    return chartio.Chart(192, tempos, [(0, grid.beats_per_bar, 4)])
+
+
+def score_density(rows: list, d: "SongData", gen: list, ref: list):
+    m = density.compare(gen, gen_chart(d.grid), ref, d.chart, G.delay_of(d.song))
+    if m:
+        rows.append(m)
+
+
+def density_row(rows: list) -> dict:
+    """Means over songs of density.compare()."""
+    return {f"d_{k}": float(np.mean([r[k] for r in rows])) for k in rows[0]} if rows else {}
+
+
+def score_hopo(c: Counter, d: "SongData", inst: str, gen: list, ref: list, diff: str):
+    """HOPO/strum state of the generated part against the official one, on the notes both have."""
+    if inst == "drums" or not gen or not ref:
+        return
+    ini, res = d.song["ini"], d.chart.resolution
+    given = chartio._ini_int(ini, "hopo_frequency")
+    eighth = str(ini.get("eighthnote_hopo", "")).strip().lower() in ("1", "true")
+    official = hopo.states(ref, given or (res // 2 + 1 if eighth else res // 3 + 1))
+    out = gen_chart(d.grid)
+    made = hopo.states(hopo.apply(gen, out, inst, diff, d.song["style"]), hopo.threshold(out.resolution))
+    plain = chartio.natural_hopos(gen, hopo.threshold(out.resolution))
+    ref_t = G.times(d.chart, [n.tick for n in ref], G.delay_of(d.song))
+    for i, j in match(ref_t, G.times(out, [n.tick for n in gen])):
+        c["n"] += 1
+        c["ok"] += made[j] == official[i]
+        c["natural_ok"] += plain[j] == official[i]
+
+
+def hopo_row(c: Counter) -> dict:
+    return {"hopo_agree": c["ok"] / max(c["n"], 1), "hopo_agree_natural": c["natural_ok"] / max(c["n"], 1)}
+
+
 def songs_of(split: str) -> list:
     if split in ("train", "held"):
         return [s for s in G.library_songs() if s["split"] == split]
@@ -198,7 +238,8 @@ class SongData:
         score_notes(c, inst, ref, ref_t, gen, gen_t)
 
 
-def chain(d: "SongData", inst: str, expert: list, total: dict):
+def chain(d: "SongData", inst: str, expert: list, total: dict, dens: dict | None = None,
+          hopos: dict | None = None):
     """audio -> Expert -> reduce, each lower difficulty against the official one; and, as the yardstick,
     the reducer fed the official Expert."""
     style = d.song["style"]
@@ -213,6 +254,11 @@ def chain(d: "SongData", inst: str, expert: list, total: dict):
         c = Counter()
         gen = expert if diff == "expert" else made[diff]
         d.score(inst, gen, c, ref)
+        if dens is not None:
+            for key in (f"{style}/{inst}-{diff}", f"all/{inst}-{diff}"):
+                score_density(dens[key], d, gen, ref)
+        if hopos is not None:
+            score_hopo(hopos[f"all/{inst}-{diff}"], d, inst, gen, ref, diff)
         if inst != "drums":
             for name, notes in (("gen", gen), ("ref", ref)):
                 for fret in (3, 4):          # blue and orange
@@ -231,6 +277,8 @@ def evaluate(split: str, mode: str, instruments: list, oracle: bool = False, per
              songs: list | None = None, chained: bool = False) -> dict:
     total = defaultdict(Counter)
     levels = defaultdict(Counter)
+    dens = defaultdict(list)
+    hopos = defaultdict(Counter)
     for song in songs or songs_of(split):
         d = SongData(song, mode, instruments, oracle)
         if not d.ok:
@@ -244,11 +292,15 @@ def evaluate(split: str, mode: str, instruments: list, oracle: bool = False, per
             if inst not in d.prob:
                 continue
             c = Counter()
-            expert = d.generate(inst)
+            expert = grammar.clean(d.generate(inst), inst, "expert", song["style"])
             d.score(inst, expert, c)
             starpower.eval_hook(d, inst, expert)      # pooled report printed on exit
+            ref = d.chart.parts[(inst, "expert")]
+            score_density(dens[f"{song['style']}/{inst}"], d, expert, ref)
+            score_density(dens[f"all/{inst}"], d, expert, ref)
+            score_hopo(hopos[f"all/{inst}"], d, inst, expert, ref, "expert")
             if chained:
-                chain(d, inst, expert, levels)
+                chain(d, inst, expert, levels, dens, hopos)
             total[(song["style"], inst)].update(c)
             total[("all", inst)].update(c)
             total[("songs", inst)]["n"] += 1
@@ -264,6 +316,12 @@ def evaluate(split: str, mode: str, instruments: list, oracle: bool = False, per
                 for fret, colour in ((3, "blue"), (4, "orange")):
                     r[f"{colour}_share{name}"] = c[f"{notes}_f{fret}"] / max(c[notes], 1)
         out[key] = r
+    for key, rows in dens.items():
+        if key in out:
+            out[key] |= density_row(rows)
+    for key, c in hopos.items():
+        if key in out and c["n"]:
+            out[key] |= hopo_row(c)
     return out | {"songs": {inst: c["n"] for (style, inst), c in total.items() if style == "songs"}}
 
 

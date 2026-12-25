@@ -321,3 +321,70 @@ ratio 1.07 / 1.12; guitar IoU was slightly worse than spacing (.065 vs .073).
   the estimated beat count, and beat errors (half/double tempo) carry over.
 * Generated-note figures use true stems and the generator as it was at the time; separated stems untested.
 * No unison phrases, drum activation fills or solo sections are written.
+
+## Density, HOPO/tap and grammar
+
+Files: `density.py` (metrics, official reference, activity gain, sustain limit), `grammar.py` (playability
+rules), `hopo.py` (forced HOPO/strum); `models/density_ref.json`, `models/hopo.json`;
+`scripts/autochart/density_ref.py`, `train_hopo.py`. Metric definitions are in the `density.py` docstring
+(2-bar windows; NPS; VPS = sum |change of window NPS| / seconds; duration-weighted CoV; section
+contrast; chord and sustain share). `eval_generate.py` now reports them against the official parts
+(`d_*`), HOPO agreement, and runs the grammar on the generated Expert.
+
+All numbers: true stems (separated stems were not available), beats from the mix; thresholds chosen on
+dev; final run once.
+
+### Iterations (dev)
+
+| # | change | result | kept |
+|---|---|---|---|
+| D1 | Baseline density metrics | Expert CoV diff drums +.007, bass -.007, guitar -.020; NPS-curve corr .88 / .96 / .84 | - |
+| D2 | Onset curve x (local activity / mean)^beta, beta -0.4..+0.6 | no setting beats 0 without losing F (guitar +0.1: CoV diff -.020 -> -.004 but per-song CoV error .040 -> .044, F -.002) | no: `shape_beta` 0 |
+| D3 | Reducer: move the keep threshold towards the official notes-per-Expert ratio | from official Expert F .9007 -> .8942 at full weight, ratio error unchanged | no (removed) |
+| D4 | Easy/Medium: keep only as many sustains as the official sustain ratio | see table | yes (Hard excluded: bass Hard got worse) |
+| D5 | Taps (Neversoft) | precision at most .50 on held-out songs, recall under .10 | no |
+| D6 | HOPO model overrides the natural rule | at 0.5 it lowered agreement on generated guitar (Hard .899 -> .888); margin .65 on Harmonix only | yes |
+| D7 | Grammar rules | violations on official charts 0.08 % of notes (mostly Neversoft extended sustains and fast notes) | yes |
+
+### Before / after
+
+| | dev before | dev after | final before | final after | final official |
+|---|---|---|---|---|---|
+| sustain share bass Easy | .280 | .125 | .329 | .134 | .174 |
+| sustain share bass Medium | .237 | .136 | .272 | .148 | .162 |
+| sustain share guitar Easy | .296 | .178 | .297 | .173 | .165 |
+| sustain share guitar Medium | .234 | .162 | .235 | .159 | .151 |
+| grammar violations (generated, all parts) | 89 | 0 | 49 | 0 | - |
+
+(Official shares, dev: .131, .152, .156, .166.) The only violations in generated charts were Easy drum
+kicks together with a hand. Onset F, NPS ratio, CoV, VPS and curve correlation are unchanged to three
+decimals by these changes.
+
+### Density on final (after)
+
+| part | onset F | NPS ratio | CoV diff | VPS diff | NPS-curve corr |
+|---|---|---|---|---|---|
+| drums Expert / Hard / Medium / Easy | .948 / .914 / .914 / .880 | .98 / 1.00 / 1.00 / 1.00 | +.008 / +.012 / +.011 / -.022 | +.005 / +.013 / +.018 / +.015 | .89 / .80 / .75 / .64 |
+| bass | .921 / .863 / .828 / .748 | 1.08 / 1.15 / 1.14 / 1.16 | -.026 / -.021 / -.031 / -.019 | +.002 / +.007 / +.003 / .000 | .88 / .88 / .82 / .76 |
+| guitar | .888 / .819 / .774 / .689 | .99 / 1.05 / 1.17 / 1.20 | +.005 / +.005 / -.005 / +.011 | -.008 / +.007 / +.025 / +.028 | .87 / .83 / .77 / .63 |
+
+### HOPO/strum agreement
+
+| | dev natural rule | dev model | final natural rule | final model |
+|---|---|---|---|---|
+| official notes, Harmonix | .9711 | .9779 | .9737 | .9736 |
+| official notes, Neversoft | .9695 | .9695 (unused) | .9590 | .9590 (unused) |
+| generated guitar Expert, on shared notes | .860 | .853 at margin 0.5; natural at .65 | - | .848 |
+
+The dev gain on Harmonix did not appear on final: **the HOPO model gives no measurable benefit** and can
+be dropped by deleting `models/hopo.json` (the natural rule is then used).
+
+### Known limits
+
+* Density shaping of Expert is off; the dev sweep was on true stems only. With separated stems the
+  earlier baseline had guitar flatter (CoV -.054) and bass spikier (+.055) than official: sweep
+  `shape_beta` again on separated dev stems.
+* Lower difficulties of bass and guitar still have 5-20 % too many notes, largely inherited from the
+  generated Expert.
+* No tap notes. Adding missing difficulties to an existing chart (service) gets the grammar and sustain
+  limit, but no HOPO forcing.
