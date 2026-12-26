@@ -56,6 +56,8 @@ def index_songs(root: Path) -> list:
     """Official charts under ``root`` (one folder each), without reading the charts yet."""
     songs = []
     for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+        if (folder / "source.json").is_file():          # community chart (fetch_community.py): official only here
+            continue
         ini = read_song_ini(folder)
         style = style_of(ini)
         if style:

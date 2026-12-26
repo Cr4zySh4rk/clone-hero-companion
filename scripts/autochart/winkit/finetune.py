@@ -67,6 +67,7 @@ class Track:
                 except RuntimeError:
                     pass
         self.seconds = max(lengths, default=0.0)
+        self.weight = 1.0
 
     def segment(self, rng: random.Random) -> np.ndarray:
         """(6, 2, SEGMENT) at 44.1 kHz."""
@@ -171,7 +172,7 @@ class Loader:
         self.reuse = K.knob("FT_REUSE", int) if _has_knob("FT_REUSE") else 3
         per_song = K.knob("FT_PER_SONG", int) if _has_knob("FT_PER_SONG") else 8
         workers = max(1, threads)
-        weights = [min(t.seconds, 600) for t in tracks]
+        weights = [min(t.seconds, 600) * t.weight for t in tracks]
         ctx = mp.get_context("spawn")
         self.q = ctx.Queue(maxsize=96)
         self.procs = [ctx.Process(target=_worker, args=(tracks, weights, seed * 1000 + i, per_song, self.q), daemon=True)
@@ -227,6 +228,26 @@ def _has_knob(name: str) -> bool:
         return name in json.loads((K.HERE / "commands.json").read_text(encoding="utf-8"))["vars"]
     except Exception:  # noqa: BLE001
         return False
+
+
+def community_tracks() -> list:
+    """With CHC_AC_COMMUNITY=1: eligible community songs that have real drums, bass, guitar and vocals stems."""
+    import community as CM
+    if not CM.enabled():
+        return []
+    out = []
+    for s in CM.eligible():
+        if not CM.separator_stems(s["folder"]):
+            continue
+        track = Track(s["folder"])
+        track.weight = CM.weight()
+        if track.seconds > 10 and "drums" in track.targets:
+            out.append(track)
+    if not out:
+        raise SystemExit("CHC_AC_COMMUNITY=1 but no eligible community song has all four stems "
+                         "(run fetch_community.bat and sync_check.py first)")
+    K.log(f"fine-tune: plus {len(out)} community songs with real stems, weight {CM.weight()}")
+    return out
 
 
 def augment(x, remix: float):
@@ -341,6 +362,7 @@ def main() -> None:
         tracks = [t for t in ex.map(Track, folders) if t.seconds > 10 and "drums" in t.targets]
     if not tracks:
         raise SystemExit("no training songs with stems: run fetch.bat first")
+    tracks += community_tracks()
     dev_folders = [f for f in sorted((K.DATA / "external" / "dev").glob("*")) if (f / "meta.json").exists()]
     if dev_limit:
         dev_folders = dev_folders[:dev_limit]

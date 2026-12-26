@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import community as CM  # noqa: E402
 import corpus as C  # noqa: E402
 import gen_data as G  # noqa: E402
 from chcompanion.autochart import pitched as P  # noqa: E402
@@ -25,20 +26,41 @@ from chcompanion.autochart.separate import decode_audio  # noqa: E402
 MODELS = G.MODELS
 
 
-def corpus_examples(inst: str) -> tuple:
-    """(features + previous fret, fret, shape or -1) of every corpus song, and how many songs."""
+def read_examples(paths: list, shapes: bool = True) -> tuple:
+    """(features + previous fret, fret, shape or -1) of the example files, one array each per file."""
     xs, ys, zs = [], [], []
-    paths = list(C.DIR.glob(f"*.fret-{inst}.npz"))
-    if G.env("CHC_AC_FRET_SEP", 1, int):            # also pitch heard in separated stems, where cached
-        paths += C.DIR.glob(f"*.sepfret-{inst}.npz")
-    for path in sorted(paths):
+    for path in paths:
         d = np.load(path)
         x, y = d["x"].astype(np.float32), d["root"].astype(np.int64)
         prev = np.concatenate([[-1], y[:-1]])
         xs.append(np.hstack([x, np.eye(P.FRETS + 1, dtype=np.float32)[prev + 1]]))
         ys.append(y)
-        zs.append(d["shape"].astype(np.int64))
+        zs.append(d["shape"].astype(np.int64) if shapes else np.full(len(y), -1, np.int64))
+    return xs, ys, zs
+
+
+def corpus_examples(inst: str) -> tuple:
+    """The official examples of every corpus song, and how many song files."""
+    paths = list(C.DIR.glob(f"*.fret-{inst}.npz"))
+    if G.env("CHC_AC_FRET_SEP", 1, int):            # also pitch heard in separated stems, where cached
+        paths += C.DIR.glob(f"*.sepfret-{inst}.npz")
+    for path in paths:
+        if path.name.startswith(CM.PREFIX):
+            raise SystemExit(f"community example in the official corpus: {path}")
+    xs, ys, zs = read_examples(sorted(paths))
     return np.concatenate(xs), np.concatenate(ys), np.concatenate(zs), len(xs)
+
+
+def community_examples(inst: str) -> tuple:
+    """(features, fret, song files) of the eligible community songs. Root frets only, never chord shapes."""
+    allowed = {s["key"] for s in CM.eligible()}
+    kinds = ["cfret"] + (["csepfret"] if G.env("CHC_AC_FRET_SEP", 1, int) else [])
+    paths = [p for kind in kinds for p in CM.cache_dir().glob(f"*.{kind}-{inst}.npz")
+             if p.name.rsplit(f".{kind}-", 1)[0] in allowed]
+    if not paths:
+        raise SystemExit(f"CHC_AC_COMMUNITY_FRETS=1 but no community {inst} examples are cached")
+    xs, ys, _z = read_examples(sorted(paths), shapes=False)
+    return np.concatenate(xs), np.concatenate(ys), len(xs)
 
 
 def dev_examples(inst: str) -> tuple:
@@ -73,6 +95,15 @@ def train(inst: str, epochs: int, width: int):
     x, y, z = torch.from_numpy(xa), torch.from_numpy(ya), torch.from_numpy(za)
     hx, hy = torch.from_numpy(hxa), torch.from_numpy(hya)
     d = x.shape[1]
+    # community: the official batches, their order and the number of steps stay those of the official-only
+    # run; each step adds one community batch whose loss counts ``share`` times as much
+    cx = cy = None
+    share, extra = CM.fret_weight(), 0
+    if CM.frets_enabled():
+        cxa, cya, files = community_examples(inst)
+        cx, cy, extra = torch.from_numpy(cxa).to(dev), torch.from_numpy(cya).to(dev), len(cya)
+        picks = torch.Generator().manual_seed(1)
+        print(f"fret {inst}: plus {files} community files, {extra} notes, loss weight {share}", flush=True)
     mean, std = x.mean(0), x.std(0).clamp(min=0.3)
     mean[-P.FRETS - 1:], std[-P.FRETS - 1:] = 0, 1
     print(f"fret {inst}: {count} songs, {len(y)} notes, {d} features", flush=True)
@@ -110,6 +141,9 @@ def train(inst: str, epochs: int, width: int):
             has = z[b] >= 0
             if has.any():
                 loss = loss + 0.4 * nn.functional.cross_entropy(s[has], z[b][has])
+            if cx is not None:
+                j = torch.randint(extra, (len(b),), generator=picks).to(dev)
+                loss = loss + share * nn.functional.cross_entropy(net.logits(cx[j])[0], cy[j])
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -127,12 +161,16 @@ def train(inst: str, epochs: int, width: int):
     net.eval().cpu()
     torch.onnx.export(net, (x[:2].cpu(),), str(MODELS / f"fret_{inst}.onnx"), input_names=["x"], output_names=["prob"],
                       dynamic_axes={"x": {0: "n"}, "prob": {0: "n"}}, opset_version=17, dynamo=False)
+    if G.OUT:                       # proof for the A/B that this folder's network was trained, and on what
+        (MODELS / f"fret_{inst}.trained.json").write_text(json.dumps(
+            {"official": len(y), "community": extra, "weight": share if extra else 0, "epochs": epochs}))
 
 
 def conventions(songs: list) -> dict:
     """Star power spacing/length and sustain habits counted from official charts (one chart at a time)."""
     stats = defaultdict(lambda: {"every": [], "beats": [], "gaps": [], "mins": []})
     for s in songs:
+        CM.refuse(s["folder"])
         try:
             chart = G.chart_of(s)
         except Exception:  # noqa: BLE001 - a broken chart among thousands

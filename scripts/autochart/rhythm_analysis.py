@@ -51,6 +51,14 @@ LANE_NAMES = {0: "G", 1: "R", 2: "Y", 3: "B", 4: "O", OPEN: "P"}
 
 # ---------------------------------------------------------------- finding the songs
 
+def community_songs() -> list:
+    """Community charts with a rhythm part (violations and test songs excluded), split "community"."""
+    import community as CM
+    return [{"key": s["key"], "folder": str(s["folder"]), "style": "community", "name": s["row"]["name"],
+             "artist": s["row"]["artist"], "split": "community", "source": s["row"]["source"]}
+            for s in CM.eligible(need_sync=False) if s["row"].get("has_rhythm")]
+
+
 def discover(data: Path) -> list:
     """The candidate charts: {key, folder, style, name, artist, split, source}."""
     import train_rhythm
@@ -305,6 +313,13 @@ def switching(songs: list) -> dict:
     }
 
 
+def percentiles(values: list, wanted=(75, 90, 95)) -> dict:
+    if len(values) < 2:
+        return {}
+    cuts = statistics.quantiles(values, n=100, method="inclusive")
+    return {f"p{p}": round(cuts[p - 1], 3) for p in wanted}
+
+
 def aggregate(results: list) -> dict:
     """``results``: the per-difficulty dicts {"rows", "matched", "summary"} of the songs to count."""
     rows = [r for d in results for r in d["rows"]]
@@ -330,6 +345,7 @@ def aggregate(results: list) -> dict:
         by_section[r["section"]][r["class"]] += 1
     return {
         "songs": len(results), "bars": len(rows),
+        "rhythm_bar_nps": percentiles([r["r_nps"] for r in playing if r.get("l_n", 1) + r.get("b_n", 1) > 0]),
         "class_share": {c: round(classes[c] / len(rows), 4) if rows else 0 for c in CLASSES},
         "class_share_playing": {c: round(classes[c] / len(playing), 4) if playing else 0 for c in CLASSES[:-1]},
         "rest_bars_held": mean(r["r_held"] for r in by["rest"]),
@@ -404,8 +420,10 @@ def report(stats: dict) -> None:
 # ---------------------------------------------------------------- run
 
 def run(data: Path, json_path: Path, bars_path: Path, workers: int, stats_splits: tuple = ("train",),
-        **opts) -> dict:
+        include_community: bool = False, **opts) -> dict:
     songs = discover(data)
+    if include_community:
+        songs += community_songs()
     print(f"{len(songs)} candidate charts under {data}", flush=True)
     jobs = [(s, opts) for s in songs]
     if workers > 1:
@@ -434,12 +452,17 @@ def run(data: Path, json_path: Path, bars_path: Path, workers: int, stats_splits
                 head = {"song": song["key"], "style": song["style"], "split": song["split"], "diff": diff}
                 for row in value["rows"]:
                     out.write(json.dumps(head | row, separators=(",", ":")) + "\n")
-                if song["split"] in stats_splits:
+                if song["split"] == "community":        # its own group, never pooled with the official "all"
+                    if value["summary"]["identical_to_lead"]:
+                        skipped["community rhythm part is a copy of lead"] += 1
+                    else:
+                        counted[("community", diff)].append(value)
+                elif song["split"] in stats_splits:
                     counted[(song["style"], diff)].append(value)
                     counted[("all", diff)].append(value)
 
     stats = {}
-    for style in ("harmonix", "neversoft", "all"):
+    for style in ("harmonix", "neversoft", "all", "community"):
         found = {d: aggregate(counted[(style, d)]) for d in DIFFICULTIES if counted.get((style, d))}
         if found:
             stats[style] = found
@@ -466,9 +489,11 @@ def main(argv: list | None = None) -> dict:
     ap.add_argument("--follow", type=float, default=FOLLOW)
     ap.add_argument("--margin", type=float, default=MARGIN)
     ap.add_argument("--tol", type=float, default=TOL_BEATS, help="onset tolerance in beats")
+    ap.add_argument("--include-community", action="store_true",
+                    help="also community rhythm parts, as split and group \"community\"")
     a = ap.parse_args(argv)
     return run(G.DATA, a.json, a.bars or a.json.with_name("bars.jsonl"), a.workers, tuple(a.stats_splits),
-               follow=a.follow, margin=a.margin, tol_beats=a.tol)
+               include_community=a.include_community, follow=a.follow, margin=a.margin, tol_beats=a.tol)
 
 
 if __name__ == "__main__":

@@ -67,6 +67,10 @@ def compare(c: Counter, chart, lead: list, bass: list, official: list, part: lis
     c["gen"] += len(part)
     c["exact"] += sum(official[i].lanes == part[j].lanes for i, j in pairs)
     c["chord"] += sum(len(n.lanes) > 1 for n in part)
+    low = [n.lanes[0] for n in part if n.lanes[0] != chartio.OPEN]
+    c["pairs"] += max(len(low) - 1, 0)
+    c["moved"] += sum(a != b for a, b in zip(low, low[1:]))
+    c["big"] += sum(abs(a - b) >= 2 for a, b in zip(low, low[1:]))
     beats = 1 / 16 if mode == "chart" else 1 / 8
     want = classes(chart, lead, bass, official, beats)
     got = classes(chart, lead, bass, part, beats)
@@ -89,6 +93,8 @@ def summary(c: Counter, ratios: list) -> dict:
             "class_agree": round(c["agree"] / max(c["bars"], 1), 4),
             "class_compatible": round(c["compatible"] / max(c["bars"], 1), 4),
             "switches_per_bar": round(c["switches"] / max(c["playing"], 1), 4),
+            "fret_change": round(c["moved"] / max(c["pairs"], 1), 4),
+            "big_jumps": round(c["big"] / max(c["pairs"], 1), 4),
             "violations": c["violations"], "notes": c["gen"]}
 
 

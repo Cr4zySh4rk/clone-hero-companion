@@ -37,7 +37,13 @@
   "GUITAR_SEPARATED": 0.6,
   "FT_POOL": 320,
   "FT_REUSE": 3,
-  "FT_PER_SONG": 8
+  "FT_PER_SONG": 8,
+  "CHC_AC_COMMUNITY": 0,
+  "CHC_AC_COMMUNITY_WEIGHT": 0.5,
+  "CHC_AC_COMMUNITY_FRET_WEIGHT": 0.3,
+  "CHC_AC_COMMUNITY_MAX_VIOL": 0.02,
+  "AB_FT_STEPS": 30000,
+  "AB_FT_HOURS": 8
  },
  "run_all": [
   "fetch",
@@ -91,6 +97,16 @@
    }
   ],
   "train_generator": [
+   {
+    "name": "cache_community",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/community_cache.py"
+    ]
+   },
    {
     "name": "cache_true",
     "always": true,
@@ -336,6 +352,535 @@
      "{py}",
      "-u",
      "{winkit}/pack.py"
+    ]
+   }
+  ],
+  "ab_community": [
+   {
+    "name": "ab_sync",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/sync_check.py"
+    ]
+   },
+   {
+    "name": "ab_cache",
+    "always": true,
+    "required": true,
+    "env": {
+     "CHC_AC_COMMUNITY": "1"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/community_cache.py"
+    ]
+   },
+   {
+    "name": "cache_dev",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/gen_data.py",
+     "dev"
+    ]
+   },
+   {
+    "name": "ab_official_beat",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "0",
+     "CHC_AC_OUT": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_official/conventions.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "beat",
+     "--steps",
+     "{BEAT_STEPS}",
+     "--width",
+     "{BEAT_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "ab_official_drums",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "0",
+     "CHC_AC_OUT": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_official/conventions.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "drums",
+     "--steps",
+     "{DRUMS_STEPS}",
+     "--width",
+     "{DRUMS_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{DRUMS_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "ab_official_bass",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "0",
+     "CHC_AC_OUT": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_official/conventions.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "bass",
+     "--steps",
+     "{BASS_STEPS}",
+     "--width",
+     "{BASS_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{BASS_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "ab_official_guitar",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "0",
+     "CHC_AC_OUT": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_official/conventions.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "guitar",
+     "--steps",
+     "{GUITAR_STEPS}",
+     "--width",
+     "{GUITAR_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{GUITAR_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "ab_official_tune",
+    "required": true,
+    "after": [
+     "ab_official_beat",
+     "ab_official_drums",
+     "ab_official_bass",
+     "ab_official_guitar"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "0",
+     "CHC_AC_OUT": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_official",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_official/conventions.json",
+     "WINKIT_REDUCER": "{kit}/models_ab_official/reducer.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/eval_one.py",
+     "sep",
+     "tune",
+     "--mode",
+     "sep"
+    ]
+   },
+   {
+    "name": "ab_community_beat",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "1",
+     "CHC_AC_OUT": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_community/conventions.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "beat",
+     "--steps",
+     "{BEAT_STEPS}",
+     "--width",
+     "{BEAT_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "ab_community_drums",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "1",
+     "CHC_AC_OUT": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_community/conventions.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "drums",
+     "--steps",
+     "{DRUMS_STEPS}",
+     "--width",
+     "{DRUMS_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{DRUMS_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "ab_community_bass",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "1",
+     "CHC_AC_OUT": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_community/conventions.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "bass",
+     "--steps",
+     "{BASS_STEPS}",
+     "--width",
+     "{BASS_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{BASS_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "ab_community_guitar",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "1",
+     "CHC_AC_OUT": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_community/conventions.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_nets.py",
+     "guitar",
+     "--steps",
+     "{GUITAR_STEPS}",
+     "--width",
+     "{GUITAR_WIDTH}",
+     "--batch",
+     "{BATCH}",
+     "--threads",
+     "{THREADS}",
+     "--workers",
+     "{WORKERS}",
+     "--separated",
+     "{GUITAR_SEPARATED}",
+     "{EXTRA_TRAIN}"
+    ]
+   },
+   {
+    "name": "ab_community_tune",
+    "required": true,
+    "after": [
+     "ab_community_beat",
+     "ab_community_drums",
+     "ab_community_bass",
+     "ab_community_guitar"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "0",
+     "CHC_AC_OUT": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_community",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_community/conventions.json",
+     "WINKIT_REDUCER": "{kit}/models_ab_community/reducer.json"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/eval_one.py",
+     "sep",
+     "tune",
+     "--mode",
+     "sep"
+    ]
+   },
+   {
+    "name": "ab_compare",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/ab_compare.py",
+     "dev"
+    ]
+   }
+  ],
+  "ab_separator": [
+   {
+    "name": "ab_sync",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/sync_check.py"
+    ]
+   },
+   {
+    "name": "ab_finetune_official",
+    "always": true,
+    "required": true,
+    "env": {
+     "CHC_AC_COMMUNITY": "0",
+     "WINKIT_FT_DIR": "{work}/finetune_ab_official",
+     "FT_STEPS": "{AB_FT_STEPS}",
+     "FT_HOURS": "{AB_FT_HOURS}"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/finetune.py"
+    ]
+   },
+   {
+    "name": "ab_finetune_community",
+    "always": true,
+    "required": true,
+    "env": {
+     "CHC_AC_COMMUNITY": "1",
+     "WINKIT_FT_DIR": "{work}/finetune_ab_community",
+     "FT_STEPS": "{AB_FT_STEPS}",
+     "FT_HOURS": "{AB_FT_HOURS}"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/finetune.py"
+    ]
+   },
+   {
+    "name": "ab_compare_separator",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/ab_compare.py",
+     "separator"
+    ]
+   }
+  ],
+  "ab_frets": [
+   {
+    "name": "ab_sync",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/sync_check.py"
+    ]
+   },
+   {
+    "name": "ab_cache",
+    "always": true,
+    "required": true,
+    "env": {
+     "CHC_AC_COMMUNITY": "1"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/community_cache.py"
+    ]
+   },
+   {
+    "name": "cache_dev",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/gen_data.py",
+     "dev"
+    ]
+   },
+   {
+    "name": "ab_frets_prepare",
+    "always": true,
+    "required": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/ab_compare.py",
+     "frets-prepare"
+    ]
+   },
+   {
+    "name": "ab_frets_official",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "inputs": [
+     "{kit}/ab_out/frets_base.txt"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "0",
+     "CHC_AC_COMMUNITY_FRETS": "0",
+     "CHC_AC_OUT": "{kit}/models_ab_frets_official",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_frets_official",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_frets_official/conventions.json",
+     "CHC_AC_FRET_BATCH": "{FRET_BATCH}",
+     "CHC_AC_THREADS": "{THREADS}"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_frets.py",
+     "--width",
+     "{FRET_WIDTH}",
+     "--epochs",
+     "{FRET_EPOCHS}"
+    ]
+   },
+   {
+    "name": "ab_frets_community",
+    "required": true,
+    "after": [
+     "cache_dev"
+    ],
+    "inputs": [
+     "{kit}/ab_out/frets_base.txt"
+    ],
+    "env": {
+     "CHC_AC_COMMUNITY": "1",
+     "CHC_AC_COMMUNITY_FRETS": "1",
+     "CHC_AC_OUT": "{kit}/models_ab_frets_community",
+     "CHC_AUTOCHART_NETS": "{kit}/models_ab_frets_community",
+     "CHC_AUTOCHART_CONVENTIONS": "{kit}/models_ab_frets_community/conventions.json",
+     "CHC_AC_FRET_BATCH": "{FRET_BATCH}",
+     "CHC_AC_THREADS": "{THREADS}"
+    },
+    "cmd": [
+     "{py}",
+     "-u",
+     "{app}/scripts/autochart/train_frets.py",
+     "--width",
+     "{FRET_WIDTH}",
+     "--epochs",
+     "{FRET_EPOCHS}"
+    ]
+   },
+   {
+    "name": "ab_frets_compare",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/ab_compare.py",
+     "frets"
+    ]
+   }
+  ],
+  "ab_final": [
+   {
+    "name": "ab_final",
+    "always": true,
+    "cmd": [
+     "{py}",
+     "-u",
+     "{winkit}/ab_compare.py",
+     "final"
     ]
    }
   ]

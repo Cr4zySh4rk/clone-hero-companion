@@ -63,6 +63,13 @@ def score_beats(c: Counter, song: dict, chart, grid: B.BeatGrid):
     c["dtp"] += len(match(refd, estd, 0.07))
     c["dref"] += len(refd)
     c["dgen"] += len(estd)
+    if len(est) > 1 and scored.sum() > 1:       # tempo: typical beat length within 4 % of the official one
+        c["tempo_n"] += 1
+        c["tempo_ok"] += tempo_matches(ref[scored], est)
+
+
+def tempo_matches(ref: np.ndarray, est: np.ndarray, tol: float = 0.04) -> bool:
+    return bool(abs(np.median(np.diff(est)) / np.median(np.diff(ref)) - 1) <= tol)
 
 
 def score_notes(c: Counter, inst: str, ref: list, ref_t: np.ndarray, gen: list, gen_t: np.ndarray):
@@ -117,7 +124,8 @@ def row(inst: str, c: Counter) -> dict:
     if inst == "beat":
         p, r, f = f1(c)
         d = f1(c, "d")
-        return {"beat_F": f, "beat_P": p, "beat_R": r, "downbeat_F": d[2]}
+        return {"beat_F": f, "beat_P": p, "beat_R": r, "downbeat_F": d[2],
+                "tempo_acc": c["tempo_ok"] / max(c["tempo_n"], 1)}
     p, r, f = f1(c)
     out = {"onset_F": f, "P": p, "R": r, "nps_ratio": c["gen"] / max(c["ref"], 1)}
     n = max(c["tp"], 1)

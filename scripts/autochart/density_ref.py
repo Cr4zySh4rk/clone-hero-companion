@@ -18,7 +18,7 @@ def official_charts():
     root = G.DATA / "official"
     for row in json.loads((root / "manifest.json").read_text()):
         folder = root / "charts" / row["md5"]
-        if not folder.is_dir() or G.title_key({"name": row["name"]}, row["md5"]) in test:
+        if not folder.is_dir() or (folder / "source.json").is_file() or G.title_key({"name": row["name"]}, row["md5"]) in test:
             continue
         try:
             yield row["style"], row["md5"], chartio.read_chart(folder)

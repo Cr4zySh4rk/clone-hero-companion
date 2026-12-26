@@ -7,7 +7,7 @@
 Parts are built exactly as generate() builds them (generate.build_levels), and a second time with the
 grammar switched off ("raw"), to show what it has to mend. Reported per style, instrument and difficulty:
 onset F, lanes, NPS ratio, chords, where notes sit on the grid, timing offset of matched notes, sustains,
-rule violations; for bass also fret movement and the open notes.
+rule violations; for bass and guitar also fret movement and the open notes.
 """
 from __future__ import annotations
 
@@ -61,8 +61,7 @@ class Stats:
                 self.lengths.append(n.length / res)
                 if i + 1 < len(notes):
                     self.gaps.append((notes[i + 1].tick - n.tick - n.length) / res)
-        if inst == "bass":
-            self.frets(notes, res)
+        self.frets(notes, res)
 
     def frets(self, notes: list, res: int):
         c = self.c
@@ -129,7 +128,7 @@ class Stats:
         for name, hi in GAPS:
             out["gap " + name] = float(((gaps > lo) & (gaps <= hi)).mean()) if len(gaps) else 0.0
             lo = hi
-        if inst == "bass":
+        if inst in ("bass", "guitar"):
             for p, label in (("", ""), ("o_", "o_")):
                 m = max(c[p + "pairs"], 1)
                 out.update({label + k: c[p + k] / m for k in ("change", "jump", "big")})

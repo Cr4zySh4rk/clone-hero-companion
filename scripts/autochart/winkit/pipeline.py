@@ -62,11 +62,35 @@ def data_signature() -> list:
             record.read_text() if record.exists() else ""]
 
 
+def community_signature(env: dict) -> list:
+    """Extra inputs of a step that learns from community charts (CHC_AC_COMMUNITY=1 in its environment)."""
+    path = K.DATA / "community" / "manifest.json"
+    return [hashlib.md5(path.read_bytes()).hexdigest() if path.is_file() else "",
+            len(list((K.CACHE / "corpus_community").glob("*.json"))),
+            *(env.get(f"CHC_AC_COMMUNITY_{k}", "") for k in ("WEIGHT", "MAX_VIOL", "FRETS", "FRET_WEIGHT"))]
+
+
+def step_env(step: dict, values: dict) -> dict:
+    env = dict(os.environ)
+    env.update({k: expand([v], values)[0] for k, v in step.get("env", {}).items()})
+    return env
+
+
+def step_signature(step: dict, cfg: dict, values: dict, after: list) -> str:
+    used = {k: values[k] for k in cfg["vars"] if f"{{{k}}}" in " ".join(step["cmd"])}
+    parts = [step["cmd"], used, data_signature(), after]
+    env = step_env(step, values)
+    if env.get("CHC_AC_COMMUNITY") == "1":     # (left out otherwise, so official steps keep their hashes)
+        parts.append(community_signature(env))
+    for path in expand(step.get("inputs", []), values):    # files whose content the step depends on
+        parts.append(open(path, encoding="utf-8").read() if os.path.isfile(path) else "")
+    return json.dumps(parts)
+
+
 def run_command(job: str, step: dict, cmd: list, values: dict) -> bool:
     path = K.LOGS / f"{job}.log"
     K.log(f"[{job}] {step['name']}: {subprocess.list2cmdline(cmd)}")
-    env = dict(os.environ)
-    env.update({k: expand([v], values)[0] for k, v in step.get("env", {}).items()})
+    env = step_env(step, values)
     steps = int(cmd[cmd.index("--steps") + 1]) if "--steps" in cmd else 0
     tail: list = []
     with open(path, "a", encoding="utf-8") as log:
@@ -108,8 +132,7 @@ def run_job(job: str, cfg: dict, values: dict, force: bool) -> list:
     for i, step in enumerate(steps, 1):
         name = step["name"]
         cmd = expand(step["cmd"], values)
-        used = {k: values[k] for k in cfg["vars"] if f"{{{k}}}" in " ".join(step["cmd"])}
-        sig = json.dumps([step["cmd"], used, data_signature(), [hashes.get(d) for d in step.get("after", [])]])
+        sig = step_signature(step, cfg, values, [hashes.get(d) for d in step.get("after", [])])
         hashes[name] = hashlib.md5(sig.encode()).hexdigest()
         if not step.get("always") and not force and state.get(name) == hashes[name]:
             K.log(f"[{job}] {name}: already done")

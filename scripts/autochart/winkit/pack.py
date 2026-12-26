@@ -15,7 +15,7 @@ def main() -> None:
                               ("metrics/reducer", K.WORK / "reducer", "*.json"), (".", K.ROOT, "*.log"),
                               (".", K.ROOT, "status.json"), (".", K.ROOT, "settings.bat"),
                               (".", K.WORK, "steps.json"), (".", K.WORK, "sep_model.txt"),
-                              (".", K.HERE, "commands.json")):
+                              (".", K.HERE, "commands.json"), ("ab_out", K.ROOT / "ab_out", "*")):
         (out / sub).mkdir(parents=True, exist_ok=True)
         for f in src.glob(pattern):
             name = f.relative_to(src).as_posix().replace("/", "_")

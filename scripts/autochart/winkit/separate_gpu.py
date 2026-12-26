@@ -20,13 +20,14 @@ import subprocess
 import time
 from collections import deque
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 
 import common as K
 
 AUDIO = (".opus", ".ogg", ".mp3", ".wav", ".flac", ".m4a")
-FT = K.WORK / "finetune"
+FT = Path(os.environ.get("WINKIT_FT_DIR") or K.WORK / "finetune")      # the A/B job trains into its own folders
 EXCLUDED = ("crowd", "preview")
 
 

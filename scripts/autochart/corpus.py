@@ -71,6 +71,8 @@ def official_charts() -> list:
     titles = {t for t, _a in banned}
     out = []
     for folder in sorted(root.iterdir()):
+        if (folder / "source.json").is_file():          # a community chart: never "official"
+            continue
         ini = chartio.read_song_ini(folder)
         style = G.style_of(ini)
         if not style:
@@ -135,31 +137,57 @@ def fret_examples(chart, song: dict, inst: str, audio: np.ndarray, rng) -> dict 
     return {"x": x.astype(np.float16), "root": root.astype(np.int8), "shape": shape.astype(np.int8)}
 
 
-def build(song: dict) -> bool:
+def onsets_only(notes: dict) -> dict:
+    """Community charts teach timing: drop bass and guitar frets, chords, opens and sustains from the labels."""
+    for inst in ("bass", "guitar"):
+        if f"{inst}.on" in notes:
+            notes[f"{inst}.off"] = notes[f"{inst}.on"].copy()
+            notes[f"{inst}.lanes"] = np.ones_like(notes[f"{inst}.lanes"])
+    return notes
+
+
+def save_frets(dest: Path, key: str, inst: str, ex: dict, separated: bool, community: bool) -> None:
+    """Community examples get their own file names (no official glob matches them) and no chord shapes."""
+    kind = ("sep" if separated else "") + "fret"
+    if community:
+        kind, ex = "c" + kind, {**ex, "shape": np.full_like(ex["shape"], -1)}
+    np.savez(dest / f"{key}.{kind}-{inst}.npz", **ex)
+
+
+def build(song: dict, dest: Path | None = None, audio: dict | None = None, community: bool = False,
+          extra: dict | None = None) -> bool:
+    """Cache one song under ``dest`` (default: the official corpus). ``audio``: role -> (2, n) to use instead
+    of the song's stem files. ``community``: onsets only in the labels, fret examples filed apart."""
     key = song["key"]
-    done = DIR / f"{key}.json"
+    dest = dest or DIR
+    if dest == DIR and (community or song.get("style") == "community"):
+        raise SystemExit(f"community song {key} may not enter the official corpus")
+    done = dest / f"{key}.json"
     if done.exists():
         return False
     chart = G.chart_of(song)
-    groups = G.stem_groups(song["stems"])
+    groups = audio if audio is not None else G.stem_groups(song["stems"])
     notes = note_arrays(chart, song)
     if not notes or not ("drums" in groups or "guitar" in groups):
         return False
-    # everything that is not one of the three charted parts (for remixing and bleed augmentation)
-    groups["backing"] = groups.get("backing", []) + groups.pop("rhythmgtr", []) + groups.pop("vocals", [])
+    if community:
+        notes = onsets_only(notes)
+    if audio is None:
+        # everything that is not one of the three charted parts (for remixing and bleed augmentation)
+        groups["backing"] = groups.get("backing", []) + groups.pop("rhythmgtr", []) + groups.pop("vocals", [])
     if chart.offset:
         return False
     rng = np.random.default_rng(int(hashlib.md5(key.encode()).hexdigest()[:8], 16))
     mels, semis, levels, frets = {}, {}, {}, {}
     for role in ROLES:
-        if not groups.get(role):
+        if role not in groups or not len(groups[role]):
             continue
-        audio = decode_audio(groups[role]).mean(axis=0)
-        levels[role] = F.loudness(audio)
-        mels[role] = quantise(F.logmel(audio, levels[role]))
+        mono = (audio[role] if audio is not None else decode_audio(groups[role])).mean(axis=0)
+        levels[role] = F.loudness(mono)
+        mels[role] = quantise(F.logmel(mono, levels[role]))
         if role in SEMI_ROLES:
-            semis[role] = quantise(F.semitones(audio, levels[role]))
-            ex = fret_examples(chart, song, role, audio, rng)
+            semis[role] = quantise(F.semitones(mono, levels[role]))
+            ex = fret_examples(chart, song, role, mono, rng)
             if ex:
                 frets[role] = ex
     frames = min(len(m) for m in mels.values()) if mels else 0
@@ -173,14 +201,15 @@ def build(song: dict) -> bool:
     none = np.zeros((frames, F.N_SEMI), np.uint8)
     s = np.concatenate([semis.get(r, none)[:frames] for r in SEMI_ROLES], axis=1)
     beats, down, scored = G.beat_grid(song, chart)
-    np.save(DIR / f"{key}.x.npy", x)
-    np.save(DIR / f"{key}.s.npy", s[::2])
-    np.savez(DIR / f"{key}.lab.npz", beats=beats.astype(np.float32), down=down, scored=scored, **notes)
+    np.save(dest / f"{key}.x.npy", x)
+    np.save(dest / f"{key}.s.npy", s[::2])
+    np.savez(dest / f"{key}.lab.npz", beats=beats.astype(np.float32), down=down, scored=scored, **notes)
     for inst, ex in frets.items():
-        np.savez(DIR / f"{key}.fret-{inst}.npz", **ex)
+        save_frets(dest, key, inst, ex, False, community)
     done.write_text(json.dumps({"style": song["style"], "levels": levels, "frames": frames,
                                 "source": key.split("-")[0],
-                                "parts": [i for i in ("drums", "bass", "guitar") if f"{i}.on" in notes]}))
+                                "parts": [i for i in ("drums", "bass", "guitar") if f"{i}.on" in notes],
+                                **(extra or {})}))
     return True
 
 
@@ -214,15 +243,18 @@ def separated_audio(song: dict, model) -> dict:
     return {role: sum(stems[n] for n in names) for role, names in G.sep_roles(stems).items()}
 
 
-def build_sep(song: dict, model) -> bool:
-    """The separated variant of a song already in the cache (once)."""
+def build_sep(song: dict, model, dest: Path | None = None, stems: dict | None = None,
+              community: bool = False) -> bool:
+    """The separated variant of a song already in the cache (once). ``stems``: role -> audio already
+    separated."""
     key = song["key"]
-    done = DIR / f"{key}.seplv.npz"
-    if done.exists() or not (DIR / f"{key}.json").exists():
+    dest = dest or DIR
+    done = dest / f"{key}.seplv.npz"
+    if done.exists() or not (dest / f"{key}.json").exists():
         return False
-    frames = json.loads((DIR / f"{key}.json").read_text())["frames"]
+    frames = json.loads((dest / f"{key}.json").read_text())["frames"]
     chart = G.chart_of(song)
-    stems = separated_audio(song, model)
+    stems = stems if stems is not None else separated_audio(song, model)
     rng = np.random.default_rng(int(hashlib.md5(key.encode()).hexdigest()[8:16], 16))
     mels, semis, levels = [], [], {}
     for role in ROLES:
@@ -236,11 +268,11 @@ def build_sep(song: dict, model) -> bool:
             semis.append(np.pad(semi, ((0, frames - len(semi)), (0, 0))))
             ex = fret_examples(chart, song, role, audio, rng)
             if ex:
-                np.savez(DIR / f"{key}.sepfret-{role}.npz", **ex)
+                save_frets(dest, key, role, ex, True, community)
     back = mels[3].astype(np.uint16)
     mels[3] = ((back[:, 0::2] + back[:, 1::2]) // 2).astype(np.uint8)
-    np.save(DIR / f"{key}.sepx.npy", np.concatenate(mels, axis=1))
-    np.save(DIR / f"{key}.seps.npy", np.concatenate(semis, axis=1)[::2])
+    np.save(dest / f"{key}.sepx.npy", np.concatenate(mels, axis=1))
+    np.save(dest / f"{key}.seps.npy", np.concatenate(semis, axis=1)[::2])
     np.savez(done, **levels)                           # written last: marks the variant complete
     return True
 

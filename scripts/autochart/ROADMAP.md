@@ -12,8 +12,12 @@ The app only ships the "hybrid" style: Harmonix notes, chords, placement, reduce
 sustains (held right up to just before the next note); bass with a little more fret movement (hybridbass.STEP_BONUS
 4.0) and a few easy opens (at most 6/5/1/0 % Expert/Hard/Medium/Easy). Rhythm guitar is a copy of lead.
 
-Only official Harmonix and Neversoft charts are the reference; community charts are never used for training or
-scoring. Test sets (dev, final) are songs outside the training corpus.
+Only official Harmonix and Neversoft charts are the reference and the only thing models are scored against. Test
+sets (dev, final) are songs outside the training corpus. The shipped models were trained on official charts only.
+
+Community charts (not yet trained on; see winkit/README.md, "Community charts") may add timing examples (beat and
+onset networks, separator), rhythm-weave render statistics and, in an A/B with a style guard, fret examples. Chords,
+sustains, the reducer, HOPOs, star power, density and conventions stay official-only.
 
 ## Results at release (separated stems, Expert)
 
@@ -28,6 +32,13 @@ scoring. Test sets (dev, final) are songs outside the training corpus.
 | Grammar violations after cleaning | 0 | 0 |
 
 Separator (dev songs, SDR dB): guitar 4.78 (Meta 6-stem 4.04), mean 7.21 (6.76).
+
+## Next: the community A/B (on the PC)
+
+fetch_community.bat, ab_community.bat, ab_frets.bat, then ab_final.bat if the timing verdict is positive;
+rhythm_community.bat for the weave. Nothing is adopted automatically. Open: whether the sync check's thresholds
+hold on real audio (its report shows how many official charts they reject), and how much of a 0.005 onset F gain is
+run-to-run noise (batch order depends on thread timing).
 
 ## Ideas, roughly by expected gain
 

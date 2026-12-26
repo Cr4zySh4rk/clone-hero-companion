@@ -60,11 +60,61 @@ The shipped models are in `app\chcompanion\autochart\models` and are never overw
 `models_new\`.
 
 ## Rules
-* **Official charts only** (Harmonix and Neversoft). Do not add community charts to the data.
+* **Official charts are the reference** (Harmonix and Neversoft). Community charts may be used only as the
+  "Community charts" section says; never copy them into `data\official` or `data\charts`.
 * **Test sets are never trained on.** Use **dev** for every decision and for tuning. Run
   `evaluate_final.bat` (the **final** set) **once per model you intend to ship**, and do not change
   anything because of what it says. The final set has already been looked at once, for the baseline models,
   so it is no longer untouched: say so when you report a second look. `rhythm` (`evaluate.bat rhythm`) is for the lead/rhythm split only.
+
+## Community charts
+
+Well-liked community charts (Chorus Encore, RhythmVerse; fetched by `fetch_community.bat` into
+`data\community`) add timing examples. **What they teach:** the beat network and the drum / bass / guitar
+onset networks; the separator (only songs with real drums, bass, guitar and vocals stems); the rhythm
+weave's render statistics; and, only inside the `ab_frets.bat` comparison, the bass and lead fret networks
+(root frets, never chord shapes). **Never:** chords, sustains, the reducer, HOPOs, star power, density or
+conventions.
+
+**The referee rule.** Every verdict is scored on official test songs only, and no version of a dev, final or
+rhythm-test song is ever trained on. Use dev to decide; the final set is only looked at afterwards.
+
+These jobs run from the repository checkout in `D:\chc-winkit\app2` (update it first), with data, caches and
+results in the kit folder. They can be double-clicked from `app2\scripts\autochart\winkit`.
+
+| order | job | what it does |
+|---|---|---|
+| 1 | `separate.bat` (done once) | the official training cache and the dev stems must exist |
+| 2 | `fetch_community.bat` | downloads the charts and writes `data\community\manifest.json`. With the default bar nothing is selected: see the comments in the .bat about `filters.json` |
+| 3 | `ab_community.bat` | audio-sync check, community features, then beat/drums/bass/guitar twice (`models_ab_official`, `models_ab_community`), threshold tuning of both on dev, and the verdict in `ab_out\compare.txt` |
+| 4 | `ab_frets.bat` | bass and lead fret networks twice, both on the timing nets that won step 3; accuracy and style guard per instrument |
+| 5 | `ab_final.bat` | only if step 3 said "community better": both timing arms once on the final set |
+| any time | `rhythm_community.bat` | rhythm statistics with community parts and a candidate `rhythm_out\rhythm_weave_community.json` |
+| optional | `ab_separator.bat` | the separator fine-tune twice (`work\finetune_ab_*`), dev SDR in `ab_out\compare_separator.txt` |
+
+`models_new\` and the shipped models are not used as output by any of these. Adopting a result means copying
+files by hand.
+
+**Sync check** (`sync_check.py`, part of steps 3, 4 and the separator job). A community chart is used only if
+its notes sit on the audio: best lag within 40 ms of zero, a clear peak, no much stronger peak an 8th or a
+beat away, no drifting third. Zero is measured on 100 official songs. Read
+`data\community\sync_report.json` after the first run: `rejected_share` is the share of *official* charts the
+limits would reject. If it is high, rerun `sync_check.py` with other `--min-r` / `--min-contrast`
+(the job's own run uses the defaults, so change them in `sync_check.py` or `commands.json`).
+
+**Timing verdict.** "community better" only if the mean Expert onset F of the three instruments rises by at
+least 0.005 and none falls by more than 0.005. Beat and tempo accuracy, lanes, NPS and Hard/Medium/Easy are
+reported beside it (with a warning if beat F falls or NPS jumps).
+
+**Style guard** (fret networks and rhythm weave). `reject`: a grammar violation, or NPS, chord share, fret
+change rate or big-jump share more than 20 % up against the official-only value. `no accuracy gain` (frets):
+exact-lane agreement not up by 0.01. `accepted with drift`: anything else more than 10 % off; kept, and
+listed. `pass`: everything within 10 %.
+
+Settings (`settings.bat`): `CHC_AC_COMMUNITY_WEIGHT` (0.5, a community song against an official one),
+`CHC_AC_COMMUNITY_FRET_WEIGHT` (0.3), `CHC_AC_COMMUNITY_MAX_VIOL` (0.02), `AB_FT_STEPS`, `AB_FT_HOURS`.
+`CHC_AC_COMMUNITY=1` (default 0) also adds community songs to the ordinary `train_generator.bat` /
+`finetune_demucs.bat`; leave it at 0 unless the A/B said so.
 
 ## Handing results back
 Run `pack.bat`, then send `winkit_out.zip`: new models, checkpoints, the comparison, logs and metrics.

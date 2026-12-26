@@ -22,6 +22,7 @@ import torch
 from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import community as CM  # noqa: E402
 import corpus as C  # noqa: E402
 import gen_data as G  # noqa: E402
 from chcompanion.autochart import features as F  # noqa: E402
@@ -98,17 +99,22 @@ def pack(a: np.ndarray) -> np.ndarray:
 class Song:
     """One training song of the compact corpus (corpus.py): its stems, targets and beat grid."""
 
-    def __init__(self, task: str, key: str):
-        meta = json.loads((C.DIR / f"{key}.json").read_text())
-        lab = np.load(C.DIR / f"{key}.lab.npz")
+    def __init__(self, task: str, key: str, folder: Path | None = None, weight: float = 1.0):
+        folder = folder or C.DIR
+        meta = json.loads((folder / f"{key}.json").read_text())
+        lab = np.load(folder / f"{key}.lab.npz")
         self.key, self.frames, self.levels = key, meta["frames"], meta["levels"]
-        self.x = np.load(C.DIR / f"{key}.x.npy", mmap_mode="r")
-        self.s = np.load(C.DIR / f"{key}.s.npy", mmap_mode="r") if task in ("bass", "guitar") else None
+        self.community, self.weight = key.startswith(CM.PREFIX), weight
+        self.is_separated = bool(meta.get("separated_only"))        # its "stems" are separator output
+        self.x = np.load(folder / f"{key}.x.npy", mmap_mode="r")
+        self.s = np.load(folder / f"{key}.s.npy", mmap_mode="r") if task in ("bass", "guitar") else None
         self.beats = lab["beats"].astype(float)
         self.down = int(np.argmax(lab["down"])) if lab["down"].any() else 0
         y, m, self.pro = corpus_labels(task, lab, self.frames)
+        if self.community and task in ("bass", "guitar"):
+            m[:, 1:] = 0                        # onsets only: no chord, sustain or open targets
         self.y, self.m = pack(y), pack(m)
-        self.seps = sep_versions(task, key)
+        self.seps = sep_versions(task, key, folder)
 
     def mel(self, role: str, a: int, b: int) -> np.ndarray:
         i = C.ROLES.index(role) * F.N_MELS
@@ -127,8 +133,9 @@ def half_rate(s: np.ndarray, i: int, a: int, b: int) -> np.ndarray:
     return np.repeat(half, 2, axis=0)[a % 2:a % 2 + b - a]
 
 
-def sep_versions(task: str, key: str) -> list:
+def sep_versions(task: str, key: str, folder: Path | None = None) -> list:
     """Separated-stem variants of a training song, each {"mel": (a, b) -> frames, "semi": ...}."""
+    folder = folder or C.DIR
     out = []
     pitched_task = task in ("bass", "guitar")
     path = G.CACHE / f"{key}.sep.npz"                  # full-precision cache of gen_data.py
@@ -141,12 +148,12 @@ def sep_versions(task: str, key: str) -> list:
             semi = z[f"{role}.semi"]
             v["semi"] = lambda a, b, x=semi: x[a:b].astype(np.float32)
         out.append(v)
-    if task != "beat" and (C.DIR / f"{key}.seplv.npz").exists():   # compact one of corpus.py --sep
-        x = np.load(C.DIR / f"{key}.sepx.npy", mmap_mode="r")
+    if task != "beat" and (folder / f"{key}.seplv.npz").exists():   # compact one of corpus.py --sep
+        x = np.load(folder / f"{key}.sepx.npy", mmap_mode="r")
         i = C.ROLES.index(task) * F.N_MELS
         v = {"mel": lambda a, b: C.dequantise(x[a:b, i:i + F.N_MELS])}
         if pitched_task:
-            s = np.load(C.DIR / f"{key}.seps.npy", mmap_mode="r")
+            s = np.load(folder / f"{key}.seps.npy", mmap_mode="r")
             j = C.SEMI_ROLES.index(task) * F.N_SEMI
             v["semi"] = lambda a, b: half_rate(s, j, a, b)
         out.append(v)
@@ -189,9 +196,26 @@ def corpus_labels(task: str, lab, frames: int):
     return y, m, True
 
 
+_community_keys = None
+
+
+def community_keys() -> set:
+    """The community songs that may be trained on now (read once per run)."""
+    global _community_keys
+    if _community_keys is None:
+        _community_keys = {s["key"] for s in CM.eligible()}
+    return _community_keys
+
+
 def corpus_songs(task: str, have: dict) -> list:
-    """Songs cached so far that can teach this task (``have``: already loaded ones, by key)."""
-    for path in sorted(C.DIR.glob("*.json")):
+    """Songs cached so far that can teach this task (``have``: already loaded ones, by key). Official ones,
+    plus the eligible community ones when CHC_AC_COMMUNITY=1."""
+    sources = [(path, C.DIR, 1.0) for path in sorted(C.DIR.glob("*.json"))
+               if not path.stem.startswith(CM.PREFIX)]
+    if CM.enabled():
+        allowed, folder, w = community_keys(), CM.cache_dir(), CM.weight()
+        sources += [(path, folder, w) for path in sorted(folder.glob("*.json")) if path.stem in allowed]
+    for path, folder, weight in sources:
         key = path.stem
         if key in have:
             continue
@@ -200,11 +224,17 @@ def corpus_songs(task: str, have: dict) -> list:
         if task != "beat" and (task not in parts or task not in meta["levels"]):
             continue
         try:
-            have[key] = Song(task, key)
+            have[key] = Song(task, key, folder, weight)
         except (OSError, ValueError, KeyError, IndexError) as e:
             print(key, e, flush=True)
             have[key] = None
     return [s for s in have.values() if s is not None]
+
+
+def song_probabilities(songs: list) -> np.ndarray:
+    """How often each song is sampled: by length (capped) times its weight."""
+    w = np.array([min(s.frames, 36000) * s.weight for s in songs], float)
+    return w / w.sum()
 
 
 def add(a: np.ndarray, b: np.ndarray, rel: float) -> np.ndarray:
@@ -240,8 +270,7 @@ class Sampler:
 
     def set_songs(self, songs: list):
         self.songs = songs
-        w = np.array([min(s.frames, 36000) for s in songs], float)
-        self.p = w / w.sum()
+        self.p = song_probabilities(songs)
 
     def one(self):
         r, task, n = self.rng, self.task, self.length
@@ -296,7 +325,7 @@ class Sampler:
                     mel = add(mel, crop(s.mel(role, a, b)), rel)
                     if semi is not None and role in C.SEMI_ROLES:
                         semi = add(semi, crop(s.semi(role, a, b)), rel)
-        if self.augment and not use_sep:
+        if self.augment and not use_sep and not s.is_separated:
             mel = degrade(r, mel)
             if r.random() < self.separated * 0.6:
                 mel = degrade(r, mel)
@@ -528,6 +557,14 @@ def main():
     have = {}
     train = corpus_songs(task, have)
     print(f"{task}: {len(train)} training songs ({sum(x.frames for x in train) / F.FPS / 3600:.1f} h)", flush=True)
+    if CM.enabled():
+        p = song_probabilities(train)
+        extra = [i for i, x in enumerate(train) if x.community]
+        if not extra:
+            raise SystemExit("CHC_AC_COMMUNITY=1 but no eligible community song is cached "
+                             "(sync_check.py, then winkit/community_cache.py)")
+        print(f"{task}: {len(extra)} of them community, weight {CM.weight()}: "
+              f"{p[extra].sum():.0%} of the samples", flush=True)
     vbatches = validation(task, args.length, args.batch)
     dev = torch.device(G.DEVICE)
     net = Net(task, args.width, args.drop)
