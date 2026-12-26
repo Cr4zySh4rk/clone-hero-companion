@@ -11,14 +11,15 @@ The limits come from counting all official Harmonix/Neversoft charts:
 * notes are at least ``MIN_GAP`` beats apart (the official 0.1st percentile);
 * no crowding: at most ``CROWD_LIMIT`` notes start within any ``CROWD_WINDOW`` beats (the official
   Harmonix 99th percentile, for every style); the metrically weakest note goes;
-* a sustain ends at least ``RELEASE_GAP`` beats before the next note, whatever its lane, so no sustain
-  overlaps a note or holds one inside it (a chord has one length: its lanes end together);
-* a sustain is at least 1/8 beat long, and where sustains are Neversoft's (neversoft, hybrid) at least
-  their ``sustain_min``: shorter after trimming, it becomes a plain note. Drums have none;
+* no sustain reaches the next note, whatever its lane, so none overlaps or touches a note or holds one
+  inside it (a chord has one length: its lanes end together);
+* where sustains are Harmonix's, a sustain ends at least ``RELEASE_GAP`` beats before the next note;
+* where sustains are Neversoft's (neversoft, hybrid), only a tiny gap is left (``release_gap``), and a
+  sustain ending within ``FILL_WITHIN`` beats of the next note is held right up to that gap, as the
+  official charts do. Their ``sustain_min`` is judged on the length before the gap is taken off, so
+  notes an 8th apart keep their sustain;
+* a sustain is at least 1/8 beat long, else it becomes a plain note. Drums have none;
 * star power phrases contain a note.
-
-The sustain rules are stricter than Neversoft's own charting, which holds notes right up to the next one
-and sometimes through it (extended sustains).
 """
 from __future__ import annotations
 
@@ -36,10 +37,10 @@ MIN_GAP = {
 ORDER = ("easy", "medium", "hard", "expert")
 MAX_CHORD = (2, 2, 3, 3)
 MAX_SPAN = (2, 3, 3, 4)
-# beats between a sustain's end and the next note. Official Neversoft charts leave next to nothing (5th
-# percentile of the gaps above zero: .002 beat), too little to be sure of a release, so every style gets
-# the 1/8 beat that is the official Harmonix 5th percentile
+# beats between a Harmonix sustain's end and the next note (the official 5th percentile)
 RELEASE_GAP = 0.125
+# beats: a Neversoft sustain ending this close to the next note was meant to run up to it
+FILL_WITHIN = 0.25
 CROWD_WINDOW = 2          # beats
 # most notes starting within CROWD_WINDOW: official Harmonix 99th percentile, (easy, medium, hard, expert)
 CROWD_LIMIT = {"guitar": (3, 4, 8, 12), "bass": (3, 4, 7, 8), "drums": (4, 5, 8, 14)}
@@ -117,6 +118,14 @@ def _count_inside(notes: list, found: Counter):
                 found["note_in_sustain"] += 1
 
 
+def release_gap(style: str, resolution: int) -> int:
+    """Ticks left free between a sustain's end and the next note. Neversoft's own charts leave under
+    1/32 beat: 3 ticks at 192."""
+    if style_for("sustain", style) == "neversoft":
+        return max(1, resolution // 64)
+    return int(round(RELEASE_GAP * resolution))
+
+
 def _run(notes: list, instrument: str, difficulty: str, style: str, resolution: int) -> tuple:
     found: Counter = Counter()
     d = ORDER.index(difficulty)
@@ -132,11 +141,13 @@ def _run(notes: list, instrument: str, difficulty: str, style: str, resolution: 
             continue
         out.append(n)
     out = _thin(out, instrument, d, resolution, found)
-    gap = int(round(RELEASE_GAP * resolution))
+    gap = release_gap(style, resolution)
     shortest = resolution // 8
+    fill, wanted = 0, 0       # Neversoft only: how close counts as "up to the next note", the minimum length
     if instrument != "drums":
         if style_for("sustain", style) == "neversoft":
-            shortest = max(shortest, convention(style, instrument)["sustain_min"] * resolution)
+            fill = int(FILL_WITHIN * resolution)
+            wanted = convention(style, instrument)["sustain_min"] * resolution
         _count_inside(sorted(_merge(notes, Counter()), key=lambda n: n.tick), found)
     for i, n in enumerate(out):
         length = n.length
@@ -145,16 +156,22 @@ def _run(notes: list, instrument: str, difficulty: str, style: str, resolution: 
                 found["drum_sustain"] += 1
             length = 0
         elif length:
-            if i + 1 < len(out):
-                room = out[i + 1].tick - n.tick
+            room = out[i + 1].tick - n.tick if i + 1 < len(out) else None
+            if room is not None:
                 if length > room:
                     found["sustain_overlap"] += 1
                 elif length > room - gap:
                     found["release_gap"] += 1
+                length = min(length, room)
+                if fill and room - length <= fill:
+                    length = room
+            # the style's minimum looks at the length before the gap comes off
+            keep = length >= wanted
+            if room is not None:
                 length = min(length, room - gap)
-            if 0 < length < shortest:
-                found["short_sustain"] += 1
-            if length < shortest:
+            if not keep or length < shortest:
+                if length > 0:
+                    found["short_sustain"] += 1
                 length = 0
         if length != n.length:
             out[i] = Note(n.tick, max(0, length), n.lanes, n.flags)

@@ -10,7 +10,8 @@ from chcompanion.autochart.conventions import SUSTAIN_KEYS, convention, style_fo
 
 RES = 192
 BEAT = RES
-GAP = RES // 8
+GAP = RES // 64            # Neversoft sustains (neversoft, hybrid)
+ROCK_GAP = RES // 8       # Harmonix sustains
 
 
 def test_resolver():
@@ -47,10 +48,40 @@ def test_a_sustain_ends_before_the_next_note_on_any_lane():
 
 
 def test_release_gap_is_never_zero():
-    notes = [Note(0, BEAT, (0,)), Note(BEAT, 0, (1,))]
-    for style in conventions.STYLES:
+    notes = [Note(0, BEAT, (0,)), Note(BEAT, 0, (1,))]                  # touching
+    for style, gap in (("harmonix", ROCK_GAP), ("neversoft", GAP), ("hybrid", GAP)):
+        assert grammar.release_gap(style, RES) == gap
         assert grammar.violations(notes, "guitar", "expert", style, RES)["release_gap"] == 1
-        assert clean(notes, style)[0].length == BEAT - GAP
+        assert clean(notes, style)[0].length == BEAT - gap
+    assert GAP == 3 and grammar.release_gap("hybrid", 32) == 1
+
+
+@pytest.mark.parametrize("style", ("neversoft", "hybrid"))
+def test_neversoft_sustains_run_up_to_the_next_note(style):
+    for length in (2 * BEAT - BEAT // 4, 2 * BEAT - GAP - 1, 2 * BEAT - GAP, 2 * BEAT, 3 * BEAT):
+        out = clean([Note(0, length, (0,)), Note(2 * BEAT, 0, (1,))], style)
+        assert out[0].length == 2 * BEAT - GAP, length                  # neither touching nor overlapping
+        assert clean(out, style) == out
+    early = 2 * BEAT - BEAT // 4 - 1                                    # ends earlier: left as it is
+    assert clean([Note(0, early, (0,)), Note(2 * BEAT, 0, (1,))], style)[0].length == early
+    assert clean([Note(0, BEAT, (0,))], style)[0].length == BEAT        # no next note
+
+
+@pytest.mark.parametrize("style", ("neversoft", "hybrid"))
+def test_sustains_an_8th_apart_are_kept(style):
+    notes = [Note(i * BEAT // 2, BEAT // 2, (i % 3,)) for i in range(8)]
+    out = clean(notes, style)
+    assert [n.length for n in out[:-1]] == [BEAT // 2 - GAP] * 7
+    assert clean(out, style) == out                                     # cleaning again keeps them
+    fast = clean([Note(0, BEAT // 4, (0,)), Note(BEAT // 4, 0, (1,))], style)
+    assert fast[0].length == 0                                          # a 16th is under sustain_min
+
+
+def test_harmonix_sustains_are_as_before():
+    notes = [Note(0, 2 * BEAT - BEAT // 4, (0,)), Note(2 * BEAT, BEAT, (1,)), Note(3 * BEAT, BEAT // 2, (2,)),
+             Note(3 * BEAT + BEAT // 2, 0, (3,))]
+    out = clean(notes, "harmonix")                                      # no filling, 1/8 beat gap
+    assert [n.length for n in out] == [2 * BEAT - BEAT // 4, BEAT - ROCK_GAP, BEAT // 2 - ROCK_GAP, 0]
 
 
 def test_no_note_inside_a_sustain_on_its_lane():
@@ -61,11 +92,11 @@ def test_no_note_inside_a_sustain_on_its_lane():
     assert len(out) == 3
 
 
-def test_too_short_after_trimming_becomes_a_plain_note():
-    notes = [Note(0, BEAT // 2, (0,)), Note(BEAT // 2, 0, (1,))]        # .375 beat would be left
-    assert clean(notes, "hybrid")[0].length == 0
-    assert clean(notes, "neversoft")[0].length == 0
-    assert clean(notes, "harmonix")[0].length == BEAT // 2 - GAP        # Harmonix keeps shorter ones
+def test_too_short_becomes_a_plain_note():
+    notes = [Note(0, BEAT // 6, (0,)), Note(BEAT // 6, 0, (1,))]
+    assert BEAT // 6 - GAP > BEAT // 8 > BEAT // 6 - ROCK_GAP          # Harmonix: under 1/8 beat once trimmed
+    for style in conventions.STYLES:
+        assert clean(notes, style)[0].length == 0
 
 
 @pytest.mark.parametrize("instrument,difficulty", [("guitar", "expert"), ("bass", "medium"), ("drums", "easy")])

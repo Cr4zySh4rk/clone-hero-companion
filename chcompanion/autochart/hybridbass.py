@@ -14,7 +14,7 @@ import numpy as np
 from .chartio import OPEN, Note
 from .conventions import HYBRID_BASS_OPEN
 
-STEP_BONUS = 2.5            # added log-probability of a one- or two-fret move with the pitch (tuned on dev)
+STEP_BONUS = 4.0            # added log-probability of a one- or two-fret move with the pitch (tuned on dev)
 # share of a part's notes that may become open: a third to a half of the official Neversoft share
 OPEN_SHARE = {"expert": 0.06, "hard": 0.05, "medium": 0.01, "easy": 0.0}
 OPEN_LOW_PERCENTILE = 30    # only notes this low in the song (or half a semitone above)

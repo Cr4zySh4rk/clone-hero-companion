@@ -638,16 +638,32 @@ to the Harmonix style (tested). Snapping to the grid does not depend on the styl
 
 Lead guitar borrows no fret movement.
 
-### Grammar rules added for every style
+### Grammar rules for sustains and crowding
 
-* A sustain ends at least 1/8 beat before the next note (no overlaps, nothing inside a sustain). Official
-  Neversoft charts leave almost nothing (5th percentile of the gaps above zero: .002 beat; on Expert 4 % of
-  sustains run into the next note and 4 % touch it), so 1/8, the Harmonix 5th percentile, is used.
-* Neversoft and hybrid sustains shorter than their `sustain_min` (.496 beat) after trimming become plain notes.
-  This drops the sustain of notes an 8th apart, which Neversoft charts do hold.
+* No sustain overlaps or touches the next note, and nothing starts inside one. What is left free depends
+  on whose sustains the style has (`grammar.release_gap`):
+  * Harmonix: at least 1/8 beat (the official 5th percentile).
+  * Neversoft and hybrid: `max(1, resolution // 64)` ticks (3 at 192). A sustain ending within 1/4 beat of
+    the next note is held up to that gap; one ending earlier is left alone. `sustain_min` (.496 beat) is
+    judged before the gap comes off, so notes an 8th apart keep their sustain (.48 beat).
+  * A sustain under 1/8 beat becomes a plain note.
 * At most `CROWD_LIMIT` notes within 2 beats (official Harmonix 99th percentile per instrument and difficulty).
 
-These change Harmonix and Neversoft output too.
+The overlap rule and the crowding cap apply to Harmonix and Neversoft output too.
+
+### Sustain endings in the official charts
+
+Share of sustains by the gap from their end to the next note, in beats:
+
+| official part | overlap | touch | < 1/32 | 1/32 - 1/8 | 1/8 - 1/4 | >= 1/4 | fill (length / spacing) |
+|---|---|---|---|---|---|---|---|
+| Neversoft guitar Expert | .067 | .046 | .661 | ~.003 | .042 | .182 | .985 |
+| Neversoft bass Expert | | | .695 | | | .219 | .85 |
+| Harmonix guitar Expert | | | .015 | | .118 | .838 | .77 |
+
+Neversoft sustains run right up to the next note and end a hair before it. The first version of the hybrid
+style left 1/8 beat everywhere, which lost that; the user asked for the Neversoft ending, with only
+overlaps and touching ruled out.
 
 ### Measurements
 
@@ -661,8 +677,11 @@ more on frets; what it has is opens (Expert 12.7 %, Hard 10.5 %, Medium 2.8 %, E
 |---|---|---|---|
 | 0 | .414 / .417 / .483 / .545 | .411 | .893 |
 | 1.0 | .447 / .438 / .498 / .557 | .391 | .893 |
-| 2.5 (chosen) | .485 / .465 / .516 / .569 | .356 | .893 |
-| 4.0 | .505 / .483 / .530 / .582 | .338 | .893 |
+| 2.5 | .485 / .465 / .516 / .569 | .356 | .893 |
+| 4.0 (chosen) | .505 / .483 / .530 / .582 | .338 | .893 |
 
-**Provisional:** `STEP_BONUS`, the open shares and the rules above have not had the full three-style comparison
+`STEP_BONUS` 4.0 brings the Expert change rate from .485 to .505, closer to official Neversoft on dev (.516),
+at the cost of exact lane agreement (.356 -> .338), which is accepted. The open-note caps are unchanged.
+
+**Still provisional:** the open shares and the crowding cap have not had the full three-style comparison
 (`eval_styles.py`: officials, dev separated and true, then final once).
