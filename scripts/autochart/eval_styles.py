@@ -101,7 +101,15 @@ class Stats:
         ref_t = G.times(d.chart, [n.tick for n in ref], G.delay_of(d.song))
         tempos, _first = d.grid.tempo_map()
         gen_t = G.times(chartio.Chart(192, tempos), [n.tick for n in gen])
-        self.offsets += [abs(float(ref_t[i] - gen_t[j])) for i, j in E.match(ref_t, gen_t)]
+        pairs = E.match(ref_t, gen_t)
+        self.offsets += [abs(float(ref_t[i] - gen_t[j])) for i, j in pairs]
+        if inst != "drums":     # which matched notes are held, in the official part and in ours
+            rr = d.chart.resolution
+            for i, j in pairs:
+                r_held, g_held = ref[i].length >= rr // 8, gen[j].length >= 192 // 8
+                self.c["sus_ref"] += r_held
+                self.c["sus_gen"] += g_held
+                self.c["sus_tp"] += r_held and g_held
 
     def row(self, inst: str) -> dict:
         c = self.c
@@ -113,6 +121,9 @@ class Stats:
         if inst == "drums":
             return out
         out["sus"] = c["held"] / n
+        if c["ref"]:
+            p, r = c["sus_tp"] / max(c["sus_gen"], 1), c["sus_tp"] / max(c["sus_ref"], 1)
+            out.update(sus_P=p, sus_R=r, sus_F=2 * p * r / max(p + r, 1e-9))
         out["sus_len"] = float(np.median(self.lengths)) if self.lengths else 0.0
         gaps, lo = np.array(self.gaps), -np.inf
         for name, hi in GAPS:
@@ -211,8 +222,10 @@ def main():
     ap.add_argument("--mode", default="sep", choices=("sep", "true"))
     ap.add_argument("--instruments", nargs="*", default=list(INSTRUMENTS))
     ap.add_argument("--json")
+    ap.add_argument("--styles", nargs="*", default=["harmonix", "neversoft", "hybrid"])
     ap.add_argument("--step-bonus", type=float, help="try another hybridbass.STEP_BONUS")
     args = ap.parse_args()
+    globals()["STYLES"] = tuple(args.styles)
     if args.step_bonus is not None:
         hybridbass.STEP_BONUS = args.step_bonus
     result = officials() if args.split == "officials" else evaluate(args.split, args.mode, args.instruments)
