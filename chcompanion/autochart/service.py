@@ -1,7 +1,7 @@
 """The Auto-chart feature of the app (beta): its HTTP routes and the "autochart" job.
 
-Three sources: an audio file, a Spotify track (audio fetched from YouTube) or a song already in the library. The first
-two make a new song folder; for a library song only the missing instruments / difficulties are made, into a copy
+Sources: an audio file, a song link (Spotify or Apple Music: audio searched on YouTube; YouTube: that video's audio),
+songs picked in the song search, or a song already in the library. All but the last make a new song folder; for a library song only the missing instruments / difficulties are made, into a copy
 of the song or into the song itself (backed up first). Heavy modules (numpy, onnxruntime) are imported on use.
 """
 from __future__ import annotations
@@ -17,6 +17,8 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
+import chcompanion
+
 from .. import cancel as _cancel
 from .. import youtube
 from ..align import chart_audio_files, ffmpeg_path
@@ -28,6 +30,7 @@ from ..midi import assemble, build_track, split_chunks
 from ..net import urlopen
 from ..paths import cache_dir, is_artefact_name
 from ..process import run as run_process
+from ..sources import itunes, links, spotify
 from ..sng import open_sng, write_sng
 from . import chartio, models
 
@@ -38,9 +41,13 @@ INSTRUMENTS = ("guitar", "bass", "drums", "rhythm")
 DIFFICULTIES = chartio.DIFFICULTIES
 STYLES = ("harmonix", "neversoft")
 SUFFIX = " (Auto-chart)"
+# Beta builds name songs after their style instead, so the two styles of a song can be compared.
+STYLE_SUFFIX = {"harmonix": " (harmonix like)", "neversoft": " (neversoft like)"}
+_STYLE_SUFFIX_RE = re.compile(r"(?:\s*\((?:harmonix|neversoft) like\)(?: \d+)?)+$", re.I)
+MAX_PICKS = 25
 CHARTER = "Clone Hero Companion Auto-chart"
 MAX_UPLOAD = 500 * 1024 * 1024
-ART_HOSTS = (".scdn.co", ".spotifycdn.com")
+ART_HOSTS = (".scdn.co", ".spotifycdn.com", ".mzstatic.com", ".ytimg.com")
 # Expert notes per second above which the 0-6 intensity goes up by one.
 INTENSITY = {"guitar": (1.2, 2.0, 2.8, 3.8, 5.0, 6.5), "rhythm": (1.2, 2.0, 2.8, 3.8, 5.0, 6.5),
              "bass": (0.9, 1.5, 2.2, 3.0, 4.0, 5.5), "drums": (2.0, 3.0, 4.0, 5.0, 6.5, 8.0)}
@@ -50,6 +57,13 @@ SEPARATION_LOCK = threading.Lock()      # one separation at a time: each needs a
 
 class AutochartError(RuntimeError):
     pass
+
+
+def styled_name(name: str, style: str) -> str:
+    """The song name with the beta style suffix (replacing one it already has); unchanged outside beta builds."""
+    if not chcompanion.BETA:
+        return name
+    return _STYLE_SUFFIX_RE.sub("", name) + STYLE_SUFFIX[style]
 
 
 # ================================================================ audio files
@@ -136,6 +150,23 @@ def _download_art(url: str, out: Path) -> None:
             out.write_bytes(data)
     except OSError as e:
         log.info("Could not download the album art: %s", e)
+
+
+def _youtube_cover(video_id: str, work: Path, out: Path) -> None:
+    """The video's thumbnail, cut square around the middle of its 16:9 picture."""
+    thumb = work / "thumb.jpg"
+    for size in ("maxresdefault", "hqdefault"):         # not every video has the large one
+        _download_art(f"https://i.ytimg.com/vi/{video_id}/{size}.jpg", thumb)
+        if thumb.is_file():
+            break
+    else:
+        return
+    side = "'min(iw,ih*16/9)*9/16'"
+    try:
+        run_process([_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error", "-i", str(thumb), "-vf",
+                     f"crop={side}:{side}", "-frames:v", "1", str(out)], capture_output=True, timeout=60)
+    except Exception as e:          # a cover is a nicety
+        log.info("Could not crop the thumbnail: %s", e)
 
 
 # ================================================================ reading songs (folders and .sng)
@@ -366,7 +397,7 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
         opts = {"source": source, "song": song_id(song), "cells": cells, "style": style,
                 "output": "inplace" if body.get("output") == "inplace" else "copy"}
         return opts, song.display, needs_separation(todo, set(info["stems"]))
-    if source not in ("file", "spotify"):
+    if source not in ("file", "spotify", "apple", "search", "youtube"):
         raise AutochartError(_("api.unknown_action"))
     instruments = _clean_list(body.get("instruments"), INSTRUMENTS)
     difficulties = _clean_list(body.get("difficulties"), DIFFICULTIES)
@@ -379,29 +410,76 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
             "instruments": instruments, "difficulties": difficulties, "style": style}
     if source == "file":
         opts["path"] = _audio_info(str(body.get("path") or ""))["path"]
+    elif source == "youtube":
+        video = str(body.get("videoId") or "")
+        if not links.VIDEO_ID.fullmatch(video):
+            raise AutochartError(_("ac.err.link_bad"))
+        opts["videoId"] = video
     else:
         opts.update(artUrl=str(body.get("artUrl") or ""), duration=float(body.get("duration") or 0))
     return opts, f"{artist} - {title}", True
 
 
-def start(c, body: dict) -> dict:
-    opts, title, separates = _options(c, body)
+def _model_question(body: dict, separates: bool) -> tuple[dict | None, bool]:
+    """(what to ask the user before starting, or None; whether to fetch the newer model)."""
     if separates and models.available() is None:
         if not body.get("downloadModel"):
-            return {"needModel": True, "size": models.current().size}
+            return {"needModel": True, "size": models.current().size}, False
     elif separates and not models.is_present():          # an older model works; offer the current one once
         if body.get("downloadModel"):
-            opts["upgrade"] = True
-        elif body.get("keepModel"):
+            return None, True
+        if body.get("keepModel"):
             models.decline_upgrade()
         elif models.upgrade_offer():
-            return {"offerModel": True, "size": models.current().size}
+            return {"offerModel": True, "size": models.current().size}, False
+    return None, False
+
+
+def _submit(c, opts: dict, title: str, separates: bool, upgrade: bool) -> str:
     opts["separates"] = separates
+    if upgrade:
+        opts["upgrade"] = True
     # song_id (in place only): the job waits while that song is being played, like every job that changes a song
     job = Job("autochart", _("ac.job_title", name=title), options=opts, priority=PRIO_USER,
               song_id=opts["song"] if opts.get("output") == "inplace" else None)
-    job = c.jobs.submit(job)
-    return {"job": job.id}
+    return c.jobs.submit(job).id
+
+
+def start(c, body: dict) -> dict:
+    opts, title, separates = _options(c, body)
+    question, upgrade = _model_question(body, separates)
+    return question or {"job": _submit(c, opts, title, separates, upgrade)}
+
+
+def start_batch(c, body: dict) -> dict:
+    """One job per song picked in the search, all with the same instruments, difficulties and style."""
+    songs = body.get("songs")
+    if not isinstance(songs, list) or not 0 < len(songs) <= MAX_PICKS or not all(isinstance(x, dict) for x in songs):
+        raise AutochartError(_("ac.err.pick"))
+    common = {k: body.get(k) for k in ("instruments", "difficulties", "style")}
+    ready = [(str(x.get("id") or ""), _options(c, {**x, **common, "source": "search"})) for x in songs]
+    question, upgrade = _model_question(body, True)          # all are checked before any is queued
+    return question or {"jobs": {key: _submit(c, *item, upgrade) for key, item in ready}}
+
+
+def lookup_link(c, url: str) -> dict:
+    """{kind, artist, title, album, artUrl, duration[, videoId]} of the song a pasted link points at."""
+    ref = links.parse(url)
+    if ref["kind"] == "spotify":
+        return {**spotify.fetch_track(ref["url"]), "kind": "spotify"}
+    if ref["kind"] == "apple":
+        return {**itunes.lookup(ref["id"], ref["country"]), "kind": "apple"}
+    video = ref["videoId"]
+    wait = max(youtube.GATE.remaining(), youtube.GATE.budget_wait())        # a page request can't sit that out
+    if wait:
+        raise AutochartError(_("job.wait_cooldown", time=f"{wait // 60}:{wait % 60:02d}"))
+    try:
+        info = c.game_yt.info(video)
+    except Exception as e:
+        log.info("Could not look up the video %s: %s", video, e)
+        raise AutochartError(_("ac.err.video", detail=str(e)[:200])) from e
+    return {**links.video_meta(info), "kind": "youtube", "videoId": video,
+            "artUrl": f"https://i.ytimg.com/vi/{video}/mqdefault.jpg"}
 
 
 def _upload(h, q: dict) -> dict:
@@ -444,12 +522,18 @@ def handle(h, method: str, path: str, q: dict, body: dict) -> bool:
             out = {"native": res is not None, **(_audio_info(res) if res else {})}
         elif route == "upload" and method == "POST":
             out = _upload(h, q)
-        elif route == "spotify" and method == "POST":
-            from ..sources import spotify
+        elif route == "link" and method == "POST":
             try:
-                out = spotify.fetch_track(str(body.get("url") or ""))
+                out = lookup_link(c, str(body.get("url") or ""))
             except Exception as e:
                 raise AutochartError(msg_of(e)) from e
+        elif route == "search" and method == "POST":
+            try:
+                out = {"results": itunes.search(str(body.get("term") or ""))}
+            except itunes.ItunesError as e:
+                raise AutochartError(msg_of(e)) from e
+        elif route == "batch" and method == "POST":
+            out = start_batch(c, body)
         elif route == "start" and method == "POST":
             out = start(c, body)
         else:
@@ -525,13 +609,14 @@ def _folder_name(name: str) -> str:
     return name[:150].rstrip(" .") or "Song"
 
 
-def _publish(stage: Path, parent: Path, base: str) -> Path:
-    """Move a finished staging folder to "<base> (Auto-chart)", numbered if that exists."""
+def _publish(stage: Path, parent: Path, base: str, style: str) -> Path:
+    """Move a finished staging folder to "<base> (Auto-chart)" (beta: the style suffix), numbered if that exists."""
     base = _folder_name(base)
-    dest, n = parent / (base + SUFFIX), 1
+    name = styled_name(base, style) if chcompanion.BETA else base + SUFFIX
+    dest, n = parent / name, 1
     while dest.exists():
         n += 1
-        dest = parent / f"{base}{SUFFIX} {n}"
+        dest = parent / f"{name} {n}"
     os.chmod(stage, 0o755)          # mkdtemp makes private folders
     os.rename(stage, dest)
     return dest
@@ -567,9 +652,13 @@ def _youtube_audio(c, o: dict, progress, work: Path) -> Path:
     progress(_("ac.step.youtube"))
     youtube.GATE.wait_cooldown(progress)
     yt = c.game_yt
+    if o["source"] == "youtube":            # exactly the video that was pasted
+        progress(_("ac.step.downloading"))
+        return Path(yt.download_audio(o["videoId"], str(work / "audio")))
     hit = yt.find_album_audio(o["artist"], o["title"], o["duration"]) if o.get("duration") else None
     if hit is None:
-        cands = yt.search(Song(work, False, {"artist": o["artist"], "name": o["title"]}))
+        length = {"song_length": str(int(o["duration"] * 1000))} if o.get("duration") else {}
+        cands = yt.search(Song(work, False, {"artist": o["artist"], "name": o["title"], **length}))
         hit = next((x for x in cands if x["score"] >= youtube.MIN_SCORE), None)
     if hit is None:
         raise AutochartError(_("ac.err.no_youtube"))
@@ -593,6 +682,8 @@ def _run_new(c, job: Job, progress, work: Path) -> str:
         _make_ogg(source, stage / "song.ogg")
         if o["source"] == "file":
             _embedded_art(source, stage / "album.jpg")
+        elif o["source"] == "youtube":
+            _youtube_cover(o["videoId"], work, stage / "album.jpg")
         else:
             _download_art(o.get("artUrl", ""), stage / "album.jpg")
         wanted = o["instruments"]
@@ -613,14 +704,15 @@ def _run_new(c, job: Job, progress, work: Path) -> str:
             raise AutochartError(_("ac.err.nothing"))
         _cancel.check()
         progress(_("ac.step.writing"))
-        generate.write(stage / "notes.chart", chart, {"Name": o["title"], "Artist": o["artist"], "Album": o["album"],
+        name = styled_name(o["title"], o["style"])
+        generate.write(stage / "notes.chart", chart, {"Name": name, "Artist": o["artist"], "Album": o["album"],
                                                       "Charter": CHARTER, "MusicStream": "song.ogg"})
         length = probe(stage / "song.ogg")["duration"]
         _write_ini(stage / "song.ini", {
-            "name": o["title"], "artist": o["artist"], "album": o["album"], "charter": CHARTER,
+            "name": name, "artist": o["artist"], "album": o["album"], "charter": CHARTER,
             "song_length": int(length * 1000), **{f"diff_{i}": diffs[i] for i in INSTRUMENTS},
             "pro_drums": "True", "delay": 0})
-        dest = _publish(stage, parent, f"{o['artist']} - {o['title']}")
+        dest = _publish(stage, parent, f"{o['artist']} - {o['title']}", o["style"])
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     job.output = _index(c, dest)
@@ -762,9 +854,11 @@ def _run_library(c, job: Job, progress, work: Path) -> str:
             _copy_song(song, stage)
             target = _notes_file(stage)
             updates = _ini_updates(chartio.read_song_ini(stage), todo, have, new, rhythm, copy=True)
+            if chcompanion.BETA:
+                updates["name"] = styled_name(chartio.read_song_ini(stage).get("name") or song.name, o["style"])
             _merge_into(target, new, rhythm)
             set_ini(stage / "song.ini", updates)
-            dest = _publish(stage, parent, song.path.stem if song.is_sng else song.path.name)
+            dest = _publish(stage, parent, song.path.stem if song.is_sng else song.path.name, o["style"])
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         job.output = _index(c, dest)

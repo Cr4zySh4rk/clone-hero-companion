@@ -1,4 +1,4 @@
-/* Auto-chart (beta): make Clone Hero charts from an audio file, a Spotify link or a song in the library.
+/* Auto-chart (beta): make Clone Hero charts from an audio file, a song link, a song search or a song in the library.
    Loaded only by beta builds (the server adds the script tag); it adds its own nav button and page. */
 (() => {
 "use strict";
@@ -10,7 +10,8 @@ const DIFFS = ["easy", "medium", "hard", "expert"];
 const PARTS = ["guitar", "bass", "drums", "rhythm"];
 const EXTS = ".mp3,.ogg,.opus,.wav,.flac,.m4a";
 
-const ac = { src: "file", file: null, track: null, song: null, info: null, songs: [], cells: {}, output: "copy", busy: false };
+const ac = { src: "file", file: null, track: null, song: null, info: null, songs: [], cells: {}, output: "copy", busy: false,
+  results: [], picks: new Set(), states: new Map(), searched: false };
 let seen = null, lastJobs = [];
 
 /* ------------------------------------------------------------ markup */
@@ -30,7 +31,8 @@ view.innerHTML = `
     <h2 data-i18n="ac.title"></h2><span class="pill mid" data-i18n="ac.beta"></span>
     <div class="seg" id="acSrc">
       <button data-src="file" class="on" data-i18n="ac.src.file"></button>
-      <button data-src="spotify" data-i18n="ac.src.spotify"></button>
+      <button data-src="link" data-i18n="ac.src.link"></button>
+      <button data-src="search" data-i18n="ac.src.search"></button>
       <button data-src="library" data-i18n="ac.src.library"></button>
     </div>
   </header>
@@ -44,14 +46,24 @@ view.innerHTML = `
         <b id="acFileName"></b>
       </div>
     </section>
-    <section class="ac-card" data-panel="spotify" hidden>
+    <section class="ac-card" data-panel="link" hidden>
       <div class="ac-row">
-        <input type="url" id="acUrl" data-i18n-placeholder="ac.spotify_ph" autocomplete="off">
+        <input type="url" id="acUrl" data-i18n-placeholder="ac.link_ph" data-i18n-aria="ac.link_ph" autocomplete="off">
         <button id="acLookup" data-i18n="ac.lookup"></button>
       </div>
-      <p class="hint" data-i18n="ac.spotify_hint"></p>
+      <p class="hint" data-i18n="ac.link_hint"></p>
     </section>
-    <section class="ac-card" data-panel="file spotify" id="acMeta" hidden>
+    <section class="ac-card" data-panel="search" hidden>
+      <div class="ac-row">
+        <input type="search" id="acQuery" data-i18n-placeholder="ac.search_song_ph" data-i18n-aria="ac.search_song_ph" autocomplete="off">
+        <button id="acFind" data-i18n="ac.search_go"></button>
+      </div>
+      <p class="hint" data-i18n="ac.search_hint"></p>
+      <p class="hint" id="acFound" role="status" hidden></p>
+      <div class="ac-results" id="acResults"></div>
+      <div class="fr-selbar" id="acSelBar" hidden><b id="acSelCount"></b><button class="primary" id="acSelGo" data-i18n="ac.chart_selected"></button></div>
+    </section>
+    <section class="ac-card" data-panel="file link" id="acMeta" hidden>
       <div class="ac-meta">
         <div class="ac-art" id="acArt" hidden></div>
         <div class="ac-fields">${field("acArtist", "ac.artist")}${field("acTitle", "ac.name")}${field("acAlbum", "ac.album")}</div>
@@ -62,7 +74,7 @@ view.innerHTML = `
       <div class="ac-list" id="acList"></div>
     </section>
     <section class="ac-card" data-panel="library" id="acSong" hidden></section>
-    <section class="ac-card" data-panel="file spotify">
+    <section class="ac-card" data-panel="file link search">
       <h3 data-i18n="ac.instruments"></h3>
       <div class="ac-checks">${check("inst", "guitar", "ac.inst.guitar", true)}${check("inst", "bass", "ac.inst.bass", true)}
         ${check("inst", "drums", "ac.inst.drums", true)}${check("inst", "rhythm", "ac.inst.split", false)}</div>
@@ -89,14 +101,18 @@ I18N.apply(view); I18N.apply(nav);
 function panels() {
   $$("[data-panel]", view).forEach((el) => {
     let on = el.dataset.panel.split(" ").includes(ac.src);
-    if (el.id === "acMeta") on = on && !!(ac.src === "file" ? ac.file : ac.track);
+    if (el.id === "acMeta") on = on && !!(ac.src === "file" ? ac.file : ac.track);       // never for the search
     if (el.id === "acSong") on = on && !!ac.song;
     el.hidden = !on;
   });
   $$("#acSrc button").forEach((b) => b.classList.toggle("on", b.dataset.src === ac.src));
-  const ready = ac.src === "file" ? !!ac.file : ac.src === "spotify" ? !!ac.track
+  const ready = ac.src === "file" ? !!ac.file : ac.src === "link" ? !!ac.track : ac.src === "search" ? ac.picks.size > 0
     : !!(ac.info && PARTS.some((p) => ac.cells[p]?.size));
   $("#acGo").disabled = ac.busy || !ready;
+  $("#acGo").textContent = tr(ac.src === "search" ? "ac.chart_selected" : "ac.generate");
+  $("#acSelBar").hidden = !ac.picks.size;
+  $("#acSelCount").textContent = tr("ac.selected", { count: ac.picks.size });
+  $("#acSelGo").disabled = ac.busy;
 }
 function fill(meta) {
   $("#acArtist").value = meta.artist || ""; $("#acTitle").value = meta.title || ""; $("#acAlbum").value = meta.album || "";
@@ -107,7 +123,7 @@ function fill(meta) {
 function showSource(src) {
   ac.src = src;
   if (src === "file" && ac.file) fill(ac.file);
-  if (src === "spotify" && ac.track) fill(ac.track);
+  if (src === "link" && ac.track) fill(ac.track);
   if (src === "library") loadSongs();
   panels();
 }
@@ -151,20 +167,89 @@ view.addEventListener("drop", (e) => {
   showSource("file"); upload(e.dataTransfer.files[0]);
 });
 
-/* Spotify */
+/* a pasted song link: Spotify, Apple Music, YouTube Music or YouTube */
 async function lookup() {
   const url = $("#acUrl").value.trim();
   if (!url) return;
   $("#acLookup").disabled = true;
+  $("#acLookup").textContent = tr("common.loading");
   try {
-    ac.track = { ...(await api("/api/autochart/spotify", { url })), url };
+    ac.track = { ...(await api("/api/autochart/link", { url })), url };
     fill(ac.track);
   } catch (e) { ac.track = null; toast(e.message, 6000); }
   $("#acLookup").disabled = false;
+  $("#acLookup").textContent = tr("ac.lookup");
   panels();
 }
 $("#acLookup").onclick = lookup;
 $("#acUrl").addEventListener("keydown", (e) => { if (e.key === "Enter") lookup(); });
+
+/* ------------------------------------------------------------ song search */
+let searchNo = 0, foundNote = null, drawn = "";
+const BUSY = ["queued", "charting"];
+function note(text, warn) {
+  foundNote = text ? { text, warn } : null;
+  const el = $("#acFound");
+  el.hidden = !text;
+  el.className = warn ? "ac-warn" : "hint";
+  el.textContent = text || "";
+}
+async function search() {
+  const term = $("#acQuery").value.trim();
+  if (!term) return;
+  const no = ++searchNo;
+  note(tr("common.loading"));
+  let results = [], error = "";
+  try { results = (await api("/api/autochart/search", { term })).results; } catch (e) { error = e.message; }
+  if (no !== searchNo) return;          // a newer search is on its way
+  ac.results = results; ac.picks.clear(); ac.searched = !error;
+  note(error || (results.length ? "" : tr("ac.no_results")), !!error);
+  renderResults(); panels();
+}
+$("#acFind").onclick = search;
+$("#acQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
+function cardState(id) {
+  const st = ac.states.get(id);
+  if (!st) return "";
+  return `<div class="tags"><span class="pill ${st.state === "done" ? "ok" : st.state === "failed" ? "low" : "mid"}" title="${esc(st.error || "")}">${esc(tr("ac.state." + st.state))}</span></div>`
+    + (st.state === "done" && st.output ? `<button data-open="${esc(st.output)}">${esc(tr("ac.open"))}</button>` : "")
+    + (st.state === "failed" && st.error ? `<span class="ac-why">${esc(st.error)}</span>` : "");
+}
+function renderResults() {
+  drawn = JSON.stringify([...ac.states]);
+  $("#acResults").innerHTML = ac.results.map((s) => {
+    const busy = BUSY.includes(ac.states.get(s.id)?.state), on = ac.picks.has(s.id);
+    return `<div class="card${on ? " sel" : ""}" data-id="${esc(s.id)}">
+      <div class="art"${s.thumb ? ` style="background-image:url('${esc(encodeURI(s.thumb))}')"` : ""}></div>
+      <input type="checkbox" class="chk" aria-label="${esc(s.artist + " - " + s.title)}"${on ? " checked" : ""}${busy ? " disabled" : ""}>
+      <div class="body"><b>${esc(s.title)}</b><span>${esc(s.artist)}</span><span>${esc(s.album)}</span>
+        <span>${esc([s.year, fmtLen(s.duration)].filter(Boolean).join(" · "))}</span>${cardState(s.id)}</div></div>`;
+  }).join("");
+}
+$("#acResults").addEventListener("click", (e) => {
+  const open = e.target.closest("[data-open]");
+  if (open) return openSong(open.dataset.open);
+  const card = e.target.closest(".card");
+  if (!card) return;
+  const id = card.dataset.id, box = $(".chk", card);
+  if (box.disabled) return;
+  if (e.target !== box) box.checked = !box.checked;
+  box.checked ? ac.picks.add(id) : ac.picks.delete(id);
+  card.classList.toggle("sel", box.checked);
+  panels();
+});
+/* the cards follow their jobs; a card keeps its last state after the job list is cleared */
+function trackCards() {
+  for (const st of ac.states.values()) {
+    const j = lastJobs.find((x) => x.id === st.job);
+    if (!j) continue;
+    st.state = j.status === "done" ? "done" : j.status === "failed" ? "failed" : j.status === "running" ? "charting"
+      : j.status === "cancelled" ? "" : "queued";
+    st.output = j.output; st.error = j.error;
+  }
+  for (const [id, st] of ac.states) if (!st.state) ac.states.delete(id);
+  if (JSON.stringify([...ac.states]) !== drawn) renderResults();
+}
 
 /* ------------------------------------------------------------ a song from the library */
 async function loadSongs() {
@@ -243,28 +328,41 @@ function request() {
     return { source: "library", id: ac.song, cells, style, output: ac.output };
   }
   const picked = (g) => $$(`input[data-${g}]`, view).filter((c) => c.checked).map((c) => c.dataset[g]);
+  const options = { instruments: picked("inst"), difficulties: picked("diff"), style };
+  if (ac.src === "search") {
+    return { songs: ac.results.filter((s) => ac.picks.has(s.id))
+      .map(({ id, artist, title, album, artUrl, duration }) => ({ id, artist, title, album, artUrl, duration })), ...options };
+  }
   const meta = { artist: $("#acArtist").value.trim(), title: $("#acTitle").value.trim(), album: $("#acAlbum").value.trim() };
-  const from = ac.src === "file" ? { path: ac.file.path } : { url: ac.track.url, artUrl: ac.track.artUrl, duration: ac.track.duration };
-  return { source: ac.src, ...meta, ...from, instruments: picked("inst"), difficulties: picked("diff"), style };
+  if (ac.src === "file") return { source: "file", ...meta, path: ac.file.path, ...options };
+  const t = ac.track;
+  return { source: t.kind, ...meta, url: t.url, artUrl: t.artUrl, duration: t.duration, videoId: t.videoId, ...options };
 }
-$("#acGo").onclick = async () => {
+async function go() {
+  const batch = ac.src === "search", path = batch ? "/api/autochart/batch" : "/api/autochart/start";
   const body = request();
   if (body.output === "inplace"
       && !(await ask({ title: tr("ac.inplace_title"), text: tr("ac.output.warn"), ok: tr("ac.inplace_ok"), danger: true }))) return;
   ac.busy = true; panels();
   try {
-    let r = await api("/api/autochart/start", body);
+    let r = await api(path, body);
     if (r.needModel) {
       const ok = await ask({ title: tr("ac.model_title", { mb: Math.round(r.size / 1e6) }), text: tr("ac.model_text"), ok: tr("ac.model_ok") });
-      r = ok ? await api("/api/autochart/start", { ...body, downloadModel: true }) : null;
+      r = ok ? await api(path, { ...body, downloadModel: true }) : null;
     } else if (r.offerModel) {      // asked once: the older model keeps working
       const ok = await ask({ title: tr("ac.upgrade_title", { mb: Math.round(r.size / 1e6) }), text: tr("ac.upgrade_text"), ok: tr("ac.model_ok"), cancel: tr("ac.upgrade_keep") });
-      r = await api("/api/autochart/start", { ...body, [ok ? "downloadModel" : "keepModel"]: true });
+      r = await api(path, { ...body, [ok ? "downloadModel" : "keepModel"]: true });
     }
-    if (r) { toast(tr("toast.queued_one")); await pollJobs(true); }
+    if (r && batch) {
+      for (const [id, job] of Object.entries(r.jobs)) { ac.states.set(id, { job, state: "queued" }); ac.picks.delete(id); }
+      renderResults();
+    }
+    if (r) { toast(batch ? tr("toast.queued", { count: Object.keys(r.jobs).length }) : tr("toast.queued_one")); await pollJobs(true); }
   } catch (e) { toast(e.message, 6000); }
   ac.busy = false; panels();
-};
+}
+$("#acGo").onclick = go;
+$("#acSelGo").onclick = go;
 /* Lead + Rhythm includes the lead guitar */
 view.addEventListener("change", (e) => {
   const lead = $('input[data-inst="guitar"]', view), split = $('input[data-inst="rhythm"]', view);
@@ -279,7 +377,8 @@ function addMedia(id) {
     .then(() => { toast(tr("toast.queued_one")); pollJobs(true); }).catch((e) => toast(e.message, 5000));
 }
 function renderJobList() {
-  const jobs = [...lastJobs].sort((a, b) => b.created - a.created).slice(0, 5);
+  let finishedShown = 0;          // everything still going, and the last five that finished
+  const jobs = [...lastJobs].sort((a, b) => b.created - a.created).filter((j) => ACTIVE.includes(j.status) || finishedShown++ < 5);
   $("#acJobs").innerHTML = jobs.map((j) => `<div class="ac-job ${j.status}">
       <div><b>${esc(j.title)}</b><span>${esc(j.error || (j.status === "done" ? j.result : j.step) || tr("job.status." + j.status))}</span></div>
       <div class="ac-jobbtns">${ACTIVE.includes(j.status) ? `<button data-cancel="${esc(j.id)}">${esc(tr("jobs.cancel"))}</button>` : ""}
@@ -296,7 +395,7 @@ async function finished(j) {
   if (j.status === "failed") return toast(`${j.title}: ${j.error}`, 9000, () => show("autochart"));
   if (j.status !== "done" || !j.output) return;
   toast(`${j.result} · ${tr("ac.open")}`, 9000, () => openSong(j.output));
-  if (j.source === "library" || $("#dlg").open) return;      // the button in the list stays
+  if (j.source === "library" || j.source === "search" || $("#dlg").open) return;      // the button in the list stays
   if (await ask({ title: tr("ac.media_title"), text: tr("ac.media_text", { name: j.title }), ok: tr("ac.add_media") })) addMedia(j.output);
 }
 function jobs(snap) {
@@ -306,11 +405,16 @@ function jobs(snap) {
   else seen = new Set();
   done.forEach((j) => seen.add(j.id));
   renderJobList();
+  trackCards();
 }
 
 addPage("autochart", {
   show() { if (ac.src === "library") loadSongs(); panels(); },
-  refresh() { renderList(); renderGrid(); renderJobList(); panels(); },
+  refresh() {
+    renderList(); renderGrid(); renderJobList(); renderResults();
+    if (foundNote && !foundNote.warn) note(ac.searched && !ac.results.length ? tr("ac.no_results") : foundNote.text);
+    panels();
+  },
   jobs,
 });
 panels();

@@ -16,13 +16,15 @@ from unittest import mock
 import chcompanion
 from chcompanion.align import ffmpeg_path
 from chcompanion.app import Companion, serve
+from chcompanion import youtube
 from chcompanion.autochart import chartio, models, service
 from chcompanion.autochart.chartio import Chart, Note
 from chcompanion.jobs import Job
 from chcompanion.library import Library
+from chcompanion.lyrics import clean_title
 from chcompanion.process import run
 from chcompanion.sng import open_sng, write_sng
-from chcompanion.sources import spotify
+from chcompanion.sources import itunes, links, spotify
 from chcompanion.store import Store
 
 try:
@@ -178,7 +180,7 @@ class LibraryTests(AppCase):
         job = self.library_job(self.scan()["Band - Tune"], {"bass": ["expert"], "drums": ["expert", "easy"]})
         self.assertEqual(job.status, "done", job.error)
         self.assertEqual({p.name: p.read_bytes() for p in d.iterdir()}, before)
-        new = self.songs / "Band - Tune (Auto-chart)"
+        new = self.songs / "Band - Tune (harmonix like)"
         self.assertEqual({p.name for p in new.iterdir()},
                          {"song.ini", "notes.chart", "album.png", "guitar.wav", "drums.wav", "song.wav"})
         chart = chartio.read_chart(new)
@@ -258,9 +260,9 @@ class LibraryTests(AppCase):
         job = self.library_job(self.scan()["Packed.sng"], {"bass": ["expert"]})
         self.assertEqual(job.status, "done", job.error)
         self.assertEqual(path.read_bytes(), before)
-        new = self.songs / "Packed (Auto-chart)"
+        new = self.songs / "Packed (harmonix like)"
         self.assertEqual({p.name for p in new.iterdir()}, {"song.ini", "notes.chart", "song.wav"})
-        self.assertEqual(chartio.read_song_ini(new)["name"], "Tune")
+        self.assertEqual(chartio.read_song_ini(new)["name"], "Tune (harmonix like)")
 
     def test_sng_entries_cannot_leave_the_folder(self):
         for bad in ("../x", "a/../../x", "C:/x", ".."):
@@ -317,11 +319,11 @@ class NewSongTests(AppCase):
     def test_new_song_folder_and_ini(self):
         job = self.do(self.body())
         self.assertEqual(job.status, "done", job.error)
-        new = self.songs / "A_B - New_ Song (Auto-chart)"
+        new = self.songs / "A_B - New_ Song (harmonix like)"
         self.assertEqual({p.name for p in new.iterdir()}, {"song.ogg", "notes.chart", "song.ini"})
         ini = chartio.read_song_ini(new)
         self.assertEqual({k: ini[k] for k in ("name", "artist", "album", "charter", "pro_drums", "delay")},
-                         {"name": "New: Song", "artist": "A/B", "album": "LP", "charter": service.CHARTER,
+                         {"name": "New: Song (harmonix like)", "artist": "A/B", "album": "LP", "charter": service.CHARTER,
                           "pro_drums": "True", "delay": "0"})
         self.assertAlmostEqual(int(ini["song_length"]), 2000, delta=100)
         self.assertEqual(ini["diff_bass"], "-1")
@@ -336,7 +338,7 @@ class NewSongTests(AppCase):
         self.assertEqual(job.public()["source"], "file")
         again = self.do(self.body())
         self.assertEqual(again.status, "done", again.error)
-        self.assertTrue((self.songs / "A_B - New_ Song (Auto-chart) 2").is_dir())
+        self.assertTrue((self.songs / "A_B - New_ Song (harmonix like) 2").is_dir())
 
     def test_a_failure_leaves_nothing_behind_and_is_shown(self):
         with mock.patch.object(generate, "generate", side_effect=RuntimeError("boom")), \
@@ -398,7 +400,8 @@ class StableBuildTests(AppCase):
         self.serve()
         for path, body in (("/api/autochart/status", None), ("/api/autochart/song/x", None),
                            ("/api/autochart/start", {"source": "file"}), ("/api/autochart/pick", {}),
-                           ("/api/autochart/upload?name=a.wav", {}), ("/api/autochart/spotify", {}),
+                           ("/api/autochart/upload?name=a.wav", {}), ("/api/autochart/link", {}),
+                           ("/api/autochart/search", {}), ("/api/autochart/batch", {}),
                            ("/static/autochart.js", None)):
             self.assertEqual(self.request(path, body)[0], 404, path)
         self.assertNotIn(b"autochart", self.request("/")[1])
@@ -418,6 +421,214 @@ class SpotifyTrackTests(unittest.TestCase):
             spotify.fetch_track("https://open.spotify.com/playlist/4uLU6hMCjMI75M1A2tKUQC")
         self.assertTrue(service.art_url_ok("https://image-cdn-fa.spotifycdn.com/image/x"))
         self.assertFalse(service.art_url_ok("https://evil.example/x.scdn.co"))
+
+
+class SuffixTests(unittest.TestCase):
+    def test_only_beta_builds_name_songs_after_their_style(self):
+        with mock.patch.object(chcompanion, "BETA", True):
+            self.assertEqual(service.styled_name("Tune", "harmonix"), "Tune (harmonix like)")
+            self.assertEqual(service.styled_name("Tune", "neversoft"), "Tune (neversoft like)")
+            self.assertEqual(service.styled_name("Tune (harmonix like) 2", "neversoft"), "Tune (neversoft like)")
+        with mock.patch.object(chcompanion, "BETA", False):
+            self.assertEqual(service.styled_name("Tune", "neversoft"), "Tune")
+
+    def test_video_and_lyrics_lookups_ignore_the_suffix(self):
+        self.assertEqual(youtube.match_name("Tune (harmonix like)"), "Tune")
+        self.assertEqual(clean_title("Tune (neversoft like)"), "Tune")
+
+
+class LinkTests(unittest.TestCase):
+    def test_apple_music(self):
+        for url, country in (("https://music.apple.com/in/album/some-album/1440857781?i=1440857786", "in"),
+                             ("https://music.apple.com/us/album/x/1?i=1440857786&uo=4", "us"),
+                             ("music.apple.com/gb/song/some-song/1440857786", "gb"),
+                             ("https://music.apple.com/song/1440857786", "")):
+            self.assertEqual(links.parse(url), {"kind": "apple", "id": "1440857786", "country": country}, url)
+
+    def test_youtube(self):
+        for url in ("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "https://youtube.com/watch?list=RDdQw4w9WgXcQ&start_radio=1&v=dQw4w9WgXcQ",
+                    "https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=42s",
+                    "https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=abc&list=PL1",
+                    "https://youtu.be/dQw4w9WgXcQ?si=abc", "youtu.be/dQw4w9WgXcQ",
+                    "https://www.youtube.com/shorts/dQw4w9WgXcQ", "  HTTPS://WWW.YOUTUBE.COM/watch?v=dQw4w9WgXcQ "):
+            self.assertEqual(links.parse(url), {"kind": "youtube", "videoId": "dQw4w9WgXcQ"}, url)
+
+    def test_spotify(self):
+        for url in ("https://open.spotify.com/intl-de/track/4uLU6hMCjMI75M1A2tKUQC?si=x",
+                    "spotify:track:4uLU6hMCjMI75M1A2tKUQC"):
+            self.assertEqual(links.parse(url)["kind"], "spotify", url)
+
+    def test_everything_else_is_refused(self):
+        for url in ("", "hello", "https://example.com/watch?v=dQw4w9WgXcQ", "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+                    "file:///etc/passwd", "https://www.youtube.com/watch?v=short", "https://youtu.be/",
+                    "https://www.youtube.com/@channel", "https://www.youtube.com/playlist?list=PL1",
+                    "https://music.apple.com/us/album/x/1440857781", "https://music.apple.com/us/playlist/x/pl.abc",
+                    "https://soundcloud.com/a/b", "http://[bad"):
+            with self.assertRaises(ValueError, msg=url):
+                links.parse(url)
+
+    def test_video_metadata(self):
+        self.assertEqual(links.video_meta({"track": "Tune", "artists": ["Band", "Guest"], "album": "LP",
+                                           "title": "whatever", "duration": 200}),
+                         {"artist": "Band", "title": "Tune", "album": "LP", "duration": 200.0})
+        for info, want in (
+                ({"title": "Band - Tune (Official Music Video) [HD]", "channel": "BandVEVO"}, ("Band", "Tune")),
+                ({"title": "Band \u2013 Tune (Live)", "channel": "x"}, ("Band", "Tune (Live)")),
+                ({"title": "Tune - Remastered 2011", "channel": "Band - Topic"}, ("Band", "Tune - Remastered 2011")),
+                ({"title": "Tune (Official Audio)", "uploader": "BandVEVO"}, ("Band", "Tune"))):
+            got = links.video_meta(info)
+            self.assertEqual((got["artist"], got["title"]), want, info)
+
+
+def itunes_result(n=1, **kw):
+    return {"wrapperType": "track", "kind": "song", "trackId": n, "trackName": f"Song {n}", "artistName": "Band",
+            "collectionName": "LP", "releaseDate": "1999-05-01T07:00:00Z", "trackTimeMillis": 201000,
+            "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/a/100x100bb.jpg", **kw}
+
+
+def reply(*results):
+    return lambda *a, **k: io.BytesIO(json.dumps({"results": list(results)}).encode())
+
+
+class ItunesTests(unittest.TestCase):
+    def setUp(self):
+        itunes.reset()
+        self.addCleanup(itunes.reset)
+
+    def test_search_parses_songs_and_caches(self):
+        rows = (itunes_result(1), itunes_result(2, kind="music-video"), {"wrapperType": "collection"})
+        with mock.patch.object(itunes, "urlopen", side_effect=reply(*rows)) as net:
+            got = itunes.search("  Band   Song ")
+            self.assertEqual(itunes.search("band song"), got)
+        net.assert_called_once()
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(net.call_args[0][0].full_url).query)
+        self.assertEqual(query, {"term": ["band song"], "entity": ["song"], "limit": ["25"]})
+        art = "https://is1-ssl.mzstatic.com/image/thumb/a/"
+        self.assertEqual(got, [{"id": "1", "title": "Song 1", "artist": "Band", "album": "LP", "year": "1999",
+                                "duration": 201.0, "artUrl": art + "600x600bb.jpg", "thumb": art + "300x300bb.jpg"}])
+        self.assertTrue(service.art_url_ok(got[0]["artUrl"]))
+
+    def test_the_rate_limit_is_kept(self):
+        with mock.patch.object(itunes, "urlopen", side_effect=reply()) as net:
+            for n in range(itunes.LIMIT):
+                itunes.search(f"song {n}")
+            with self.assertRaises(itunes.ItunesError):
+                itunes.search("one more")
+        self.assertEqual(net.call_count, itunes.LIMIT)
+
+    def test_offline_and_unknown_track(self):
+        with mock.patch.object(itunes, "urlopen", side_effect=urllib.error.URLError("no network")), \
+                self.assertRaises(itunes.ItunesError):
+            itunes.search("x")
+        with mock.patch.object(itunes, "urlopen", side_effect=reply()), self.assertRaises(itunes.ItunesError):
+            itunes.lookup("5")
+
+    def test_lookup_asks_the_links_store(self):
+        with mock.patch.object(itunes, "urlopen", side_effect=reply(itunes_result(5))) as net:
+            self.assertEqual(itunes.lookup("5", "in")["title"], "Song 5")
+        self.assertIn("id=5&country=in", net.call_args[0][0].full_url)
+
+
+class SongSourceTests(AppCase):
+    OPTS = {"instruments": ["guitar"], "difficulties": ["expert"], "style": "neversoft"}
+
+    def setUp(self):
+        super().setUp()
+        itunes.reset()
+        self.addCleanup(itunes.reset)
+
+        def download(video_id, dest):
+            shutil.copyfile(self.wav, dest + ".wav")
+            return dest + ".wav"
+        self.hits = mock.patch.object(self.c.game_yt, "find_album_audio", return_value={"id": "abcdefghijk"}).start()
+        self.download = mock.patch.object(self.c.game_yt, "download_audio", side_effect=download).start()
+        mock.patch.object(youtube.GATE, "wait_cooldown").start()
+        mock.patch.object(service, "_download_art").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def picks(self, n):
+        return [{"id": str(i), "artist": "Band", "title": f"Song {i}", "duration": 2} for i in range(1, n + 1)]
+
+    def wait(self, ids):
+        self.c.jobs.start()
+        jobs = [self.c.jobs.jobs[i] for i in ids]
+        end = time.time() + 40
+        while any(j.status in ("queued", "running", "waiting") for j in jobs) and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual([j.status for j in jobs], ["done"] * len(jobs), [j.error for j in jobs])
+        return jobs
+
+    def test_search_route(self):
+        self.serve()
+        with mock.patch.object(itunes, "urlopen", side_effect=reply(itunes_result(1))):
+            code, out = self.request("/api/autochart/search", {"term": "song"})
+        self.assertEqual((code, out["results"][0]["id"]), (200, "1"))
+        with mock.patch.object(itunes, "urlopen", side_effect=OSError("offline")):
+            self.assertEqual(self.request("/api/autochart/search", {"term": "other"})[0], 400)
+
+    def test_one_job_per_pick(self):
+        self.serve()
+        code, out = self.request("/api/autochart/batch", {"songs": self.picks(2), **self.OPTS})
+        self.assertEqual((code, sorted(out["jobs"])), (200, ["1", "2"]))
+        jobs = self.wait(out["jobs"].values())
+        self.assertEqual({j.public()["source"] for j in jobs}, {"search"})
+        self.assertEqual({p.name for p in self.songs.iterdir()},
+                         {"Band - Song 1 (neversoft like)", "Band - Song 2 (neversoft like)"})
+        self.assertEqual(self.hits.call_args[0][0], "Band")
+
+    def test_both_styles_of_one_song_live_side_by_side(self):
+        for style in ("harmonix", "neversoft"):
+            out = service.start_batch(self.c, {"songs": self.picks(1), **self.OPTS, "style": style})
+            self.wait(out["jobs"].values())
+        names = {chartio.read_song_ini(p)["name"] for p in self.songs.iterdir()}
+        self.assertEqual(names, {"Song 1 (harmonix like)", "Song 1 (neversoft like)"})
+
+    def test_a_bad_pick_queues_nothing(self):
+        for songs in ([], self.picks(service.MAX_PICKS + 1), self.picks(1) + [{"id": "9"}], "x"):
+            with self.assertRaises(service.AutochartError):
+                service.start_batch(self.c, {"songs": songs, **self.OPTS})
+        self.assertEqual(self.c.jobs.jobs, {})
+        with mock.patch.object(models, "available", lambda: None):
+            self.assertIn("needModel", service.start_batch(self.c, {"songs": self.picks(2), **self.OPTS}))
+        self.assertEqual(self.c.jobs.jobs, {})
+
+    def test_links_and_the_exact_video(self):
+        self.serve()
+        info = {"title": "Band - Tune (Official Video)", "channel": "Band", "duration": 2}
+        with mock.patch.object(self.c.game_yt, "info", return_value=info) as look:
+            code, out = self.request("/api/autochart/link", {"url": "https://youtu.be/dQw4w9WgXcQ?list=PL1"})
+        look.assert_called_once_with("dQw4w9WgXcQ")
+        self.assertEqual((code, out["kind"], out["videoId"], out["artist"], out["title"]),
+                         (200, "youtube", "dQw4w9WgXcQ", "Band", "Tune"))
+        self.assertEqual(self.request("/api/autochart/link", {"url": "https://example.com/a"})[0], 400)
+        with mock.patch.object(itunes, "urlopen", side_effect=reply(itunes_result(5))):
+            code, apple = self.request("/api/autochart/link", {"url": "https://music.apple.com/us/album/a/1?i=5"})
+        self.assertEqual((code, apple["kind"], apple["title"]), (200, "apple", "Song 5"))
+        with mock.patch.object(youtube.GATE, "remaining", return_value=90), \
+                mock.patch.object(self.c.game_yt, "info") as look:
+            self.assertEqual(self.request("/api/autochart/link", {"url": "youtu.be/dQw4w9WgXcQ"})[0], 400)
+        look.assert_not_called()
+        with mock.patch.object(service, "_youtube_cover") as cover:
+            job = self.do({"source": "youtube", "videoId": out["videoId"], "artist": "Band", "title": "Tune",
+                           **self.OPTS})
+        self.assertEqual(job.status, "done", job.error)
+        self.assertEqual(self.download.call_args[0][0], "dQw4w9WgXcQ")
+        self.hits.assert_not_called()
+        cover.assert_called_once()
+        with self.assertRaises(service.AutochartError):
+            service.start(self.c, {"source": "youtube", "videoId": "../x", "artist": "a", "title": "b", **self.OPTS})
+
+    def test_the_thumbnail_becomes_a_square_cover(self):
+        for size, side in (("640x360", 360), ("480x360", 270)):
+            def fetch(url, out, size=size):
+                run([ffmpeg_path(), "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                     f"color=red:size={size}", "-frames:v", "1", str(out)], check=True, capture_output=True)
+            out = self.songs.parent / "cover.jpg"
+            with mock.patch.object(service, "_download_art", fetch):
+                service._youtube_cover("dQw4w9WgXcQ", self.songs.parent, out)
+            r = run([ffmpeg_path(), "-hide_banner", "-i", str(out)], capture_output=True)
+            self.assertIn(f"{side}x{side}", r.stderr.decode())
 
 
 if __name__ == "__main__":
