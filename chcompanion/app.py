@@ -360,7 +360,7 @@ class Companion:
                 "auto_process_downloads": True, "download_subdir": "", "metadata_overwrite": False,
                 "replace_low_res": True, "sd_fallback": True, "sd_min_p": 360, "game_path": "", "data_dir": "", "song_dirs": [],
                 "setup_done": False, "fav_setlist": True, "video_convert_asked": "",
-                "ch_username": "", "ch_account_id": 0, "ch_verified": False, "launch_signed_in": True, "yt_cookies": "none", "yt_cookies_file": "",
+                "autochart_process": True, "ch_username": "", "ch_account_id": 0, "ch_verified": False, "launch_signed_in": True, "yt_cookies": "none", "yt_cookies_file": "",
                 "language": "auto", "terms_version": 0, "accepted_at": ""}
 
     # ------------------------------------------------------------ videos that don't play everywhere

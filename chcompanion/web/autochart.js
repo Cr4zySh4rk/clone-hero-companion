@@ -88,6 +88,7 @@ view.innerHTML = `
         <label class="ac-check"><input type="radio" name="acOut" value="inplace"> <span data-i18n="ac.output.inplace"></span></label>
         <p class="ac-warn" id="acWarn" data-i18n="ac.output.warn" hidden></p>
       </div>
+      <label class="ac-check"><input type="checkbox" id="acProcess" checked> <span data-i18n="charts.then_process"></span></label>
       <div class="ac-row"><button class="primary" id="acGo" data-i18n="ac.generate"></button><span class="hint" data-i18n="ac.slow"></span></div>
     </section>
     <div class="ac-jobs" id="acJobs"></div>
@@ -318,14 +319,21 @@ view.addEventListener("change", (e) => {
   $("#acWarn").hidden = ac.output !== "inplace";
 });
 
+/* "then add video, lyrics and metadata": ticked unless it was unticked before (kept with the app's settings) */
+api("/api/settings").then((d) => { $("#acProcess").checked = d.settings.autochart_process !== false; }).catch(() => {});
+$("#acProcess").addEventListener("change", (e) => {
+  api("/api/settings", { settings: { autochart_process: e.target.checked } }).catch((err) => toast(err.message, 5000));
+});
+
 /* ------------------------------------------------------------ start */
 function request() {
+  const process = $("#acProcess").checked;
   if (ac.src === "library") {
     const cells = Object.fromEntries(PARTS.map((p) => [p, [...(ac.cells[p] || [])]]));
-    return { source: "library", id: ac.song, cells, output: ac.output };
+    return { source: "library", id: ac.song, cells, output: ac.output, process };
   }
   const picked = (g) => $$(`input[data-${g}]`, view).filter((c) => c.checked).map((c) => c.dataset[g]);
-  const options = { instruments: picked("inst"), difficulties: picked("diff") };
+  const options = { instruments: picked("inst"), difficulties: picked("diff"), process };
   if (ac.src === "search") {
     return { songs: ac.results.filter((s) => ac.picks.has(s.id))
       .map(({ id, artist, title, album, artUrl, duration }) => ({ id, artist, title, album, artUrl, duration })), ...options };
@@ -380,7 +388,7 @@ function renderJobList() {
       <div><b>${esc(j.title)}</b><span>${esc(j.error || (j.status === "done" ? j.result : j.step) || tr("job.status." + j.status))}</span></div>
       <div class="ac-jobbtns">${ACTIVE.includes(j.status) ? `<button data-cancel="${esc(j.id)}">${esc(tr("jobs.cancel"))}</button>` : ""}
         ${j.status === "done" && j.output ? `<button data-open="${esc(j.output)}">${esc(tr("ac.open"))}</button>` : ""}
-        ${j.status === "done" && j.output && j.source !== "library" ? `<button data-media="${esc(j.output)}">${esc(tr("ac.add_media"))}</button>` : ""}</div></div>`).join("");
+        ${j.status === "done" && j.output && j.source !== "library" && !j.process ? `<button data-media="${esc(j.output)}">${esc(tr("ac.add_media"))}</button>` : ""}</div></div>`).join("");
 }
 $("#acJobs").addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -392,7 +400,7 @@ async function finished(j) {
   if (j.status === "failed") return toast(`${j.title}: ${j.error}`, 9000, () => show("autochart"));
   if (j.status !== "done" || !j.output) return;
   toast(`${j.result} · ${tr("ac.open")}`, 9000, () => openSong(j.output));
-  if (["library", "search", "sync"].includes(j.source) || $("#dlg").open) return;      // the button in the list stays
+  if (j.process || ["library", "search", "sync"].includes(j.source) || $("#dlg").open) return;      // the button in the list stays
   if (await ask({ title: tr("ac.media_title"), text: tr("ac.media_text", { name: j.title }), ok: tr("ac.add_media") })) addMedia(j.output);
 }
 function jobs(snap) {

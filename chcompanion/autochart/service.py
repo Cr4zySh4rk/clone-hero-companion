@@ -379,7 +379,8 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
         if not info["hasAudio"] and any(t["audio"] for t in todo.values()):
             raise AutochartError(_("ac.err.no_audio"))
         opts = {"source": source, "song": song_id(song), "cells": cells,
-                "output": "inplace" if body.get("output") == "inplace" else "copy"}
+                "output": "inplace" if body.get("output") == "inplace" else "copy",
+                "process": bool(body.get("process"))}
         return opts, song.display, needs_separation(todo, set(info["stems"]))
     if source not in ("file", "spotify", "apple", "search", "youtube"):
         raise AutochartError(_("api.unknown_action"))
@@ -392,7 +393,7 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
     if not artist or not title:
         raise AutochartError(_("ac.err.names"))
     opts = {"source": source, "artist": artist, "title": title, "album": _ini_line(body.get("album") or ""),
-            "instruments": instruments, "difficulties": difficulties}
+            "instruments": instruments, "difficulties": difficulties, "process": bool(body.get("process"))}
     if source == "file":
         opts["path"] = _audio_info(str(body.get("path") or ""))["path"]
     elif source == "youtube":
@@ -446,7 +447,7 @@ def start_batch(c, body: dict) -> dict:
     songs = body.get("songs")
     if not isinstance(songs, list) or not 0 < len(songs) <= MAX_PICKS or not all(isinstance(x, dict) for x in songs):
         raise AutochartError(_("ac.err.pick"))
-    common = {k: body.get(k) for k in ("instruments", "difficulties")}
+    common = {k: body.get(k) for k in ("instruments", "difficulties", "process")}
     ready = [(str(x.get("id") or ""), _options(c, {**x, **common, "source": "search"})) for x in songs]
     question, upgrade = _model_question(body, True)          # all are checked before any is queued
     return question or {"jobs": {key: _submit(c, *item, upgrade) for key, item in ready}}
@@ -634,12 +635,28 @@ def run(c, job: Job, progress) -> str:
             _ensure_model(progress, o.get("upgrade", False))
         if o["source"] == "library":
             message, job.output = _run_library(c, o, progress, work)
-            return message
-        dest = _run_new(c, o, progress, work)
-        job.output = _index(c, dest)
-        return _("ac.done_new", name=dest.name)
+        else:
+            dest = _run_new(c, o, progress, work)
+            job.output = _index(c, dest)
+            message = _("ac.done_new", name=dest.name)
+        _follow_up(c, job)
+        return message
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _follow_up(c, job: Job) -> None:
+    """"Then add video, lyrics and metadata": the same job a downloaded chart gets, for the song just made. It
+    keeps what the song already has. Nothing is queued for a cancelled job or one that made nothing."""
+    o = job.options
+    song = c.libmgr.get(job.output) if o.get("process") and job.output and not job.cancel.is_set() else None
+    if song is None:
+        return
+    # the video the audio came from is tried first; the video job still rejects it if it is only a still picture
+    video = o.get("audioVideo")
+    if video and not c.store.song(song.key).get("video_id"):
+        c.store.update_song(song.key, video_id=video)
+    c.queue_song(song, "full", PRIO_BATCH)
 
 
 def _youtube_audio(c, o: dict, progress, work: Path) -> Path:
@@ -647,12 +664,15 @@ def _youtube_audio(c, o: dict, progress, work: Path) -> Path:
     youtube.GATE.wait_cooldown(progress)
     yt = c.game_yt
     if o["source"] == "youtube":            # exactly the video that was pasted
+        o["audioVideo"] = o["videoId"]
         progress(_("ac.step.downloading"))
         return Path(yt.download_audio(o["videoId"], str(work / "audio")))
     if o.get("videoId"):                    # a recipe: the video used the first time, else search again
         progress(_("ac.step.downloading"))
         try:
-            return Path(yt.download_audio(o["videoId"], str(work / "audio")))
+            path = Path(yt.download_audio(o["videoId"], str(work / "audio")))
+            o["audioVideo"] = o["videoId"]
+            return path
         except _cancel.Cancelled:
             raise
         except Exception as e:
@@ -666,7 +686,7 @@ def _youtube_audio(c, o: dict, progress, work: Path) -> Path:
     if hit is None:
         raise NoAudioError(_("ac.err.no_youtube"))
     progress(_("ac.step.downloading"))
-    o["usedVideo"] = hit["id"]
+    o["usedVideo"] = o["audioVideo"] = hit["id"]
     return Path(yt.download_audio(hit["id"], str(work / "audio")))
 
 
@@ -932,6 +952,8 @@ def recipe_job(c, row: dict, *, mark_fav: bool, process: bool, path: str = "") -
         if job.options.get("recipe_key") == key and job.status in ("queued", "waiting", "running"):
             if mark_fav:
                 job.options.update(mark_fav=True, fav_key=row.get("song_key"))
+            if process:
+                job.options["process"] = True
             return job
     opts = {"source": "sync", "recipe": made_how, "recipe_key": key, "separates": True, "mark_fav": mark_fav,
             "fav_key": row.get("song_key"), "process": process, "path": path,
@@ -977,8 +999,7 @@ def _run_recipe(c, job: Job, progress, work: Path) -> str:
     job.output = song_id(song)
     if not fresh:
         return _("job.in_library", name=song.path.name)
-    if o.get("process") and not job.cancel.is_set():
-        c.queue_song(song, "full", PRIO_BATCH)
+    _follow_up(c, job)
     return _("ac.done_new", name=song.path.name)
 
 
@@ -1009,7 +1030,10 @@ def _from_recipe(c, job: Job, progress, work: Path, made_how: dict) -> Song:
     if made_how["kind"] == "file" and not o["path"]:
         raise AutochartError(_("ac.err.file_gone"))
     _ensure_model(progress)
-    return _song_at(c, _index(c, _run_new(c, o, progress, step)))
+    dest = _run_new(c, o, progress, step)
+    if o.get("audioVideo"):
+        job.options["audioVideo"] = o["audioVideo"]
+    return _song_at(c, _index(c, dest))
 
 
 def _find_original(c, original: dict) -> Song | None:

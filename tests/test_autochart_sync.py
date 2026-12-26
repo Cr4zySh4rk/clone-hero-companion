@@ -192,6 +192,22 @@ class OtherComputerTests(SyncCase):
         self.assertEqual(list(self.remote), [row["song_key"]])
         self.assertEqual((len(self.c.libmgr.fav_ids()), len(b.libmgr.fav_ids())), (1, 1))
 
+    def test_install_all_honours_its_checkbox(self):
+        self.chart_on_a()
+        for process, want in ((True, ["full"]), (False, [])):
+            b = self.other_computer() if process else self.c
+            if process:
+                b.cloudsync.sync_favorites()
+            else:
+                shutil.rmtree(self.songs / "Band - Tune")
+                b.libmgr.rescan()
+                b.cloudsync.sync_favorites()
+            queued = []
+            with mock.patch.object(b, "queue_song", lambda song, kind, prio, **kw: queued.append(kind)):
+                self.assertEqual(api._install_cloud_favs(b, {"process": process})["queued"], 1)
+                self.finish(b)
+            self.assertEqual(queued, want)
+
     def test_a_matching_song_already_there_is_linked(self):
         row = self.chart_on_a()
         b = self.other_computer()

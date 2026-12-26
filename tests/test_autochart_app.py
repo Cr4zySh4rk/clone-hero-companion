@@ -414,6 +414,91 @@ class BetaBuildTests(AppCase):
         self.assertEqual(chartio.read_song_ini(self.songs / "Band - Tune 2")["name"], "Tune")
 
 
+class FollowUpTests(AppCase):
+    """"Then add video, lyrics and metadata" after charting."""
+
+    def setUp(self):
+        super().setUp()
+        self.queued = []
+        p = mock.patch.object(self.c, "queue_song", lambda song, kind, prio, **kw: self.queued.append((song, kind)))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def body(self, **kw):
+        return {"source": "file", "path": str(self.wav), "artist": "Band", "title": "Tune",
+                "instruments": ["bass"], "difficulties": ["expert"], **kw}
+
+    def test_queued_for_the_new_song(self):
+        job = self.do(self.body(process=True))
+        self.assertEqual(job.status, "done", job.error)
+        self.assertEqual([(service.song_id(s), kind) for s, kind in self.queued], [(job.output, "full")])
+        self.assertTrue(job.public()["process"])
+
+    def test_not_queued_when_off(self):
+        for body in (self.body(process=False), self.body(title="Other")):
+            job = self.do(body)
+            self.assertEqual(job.status, "done", job.error)
+            self.assertFalse(job.public()["process"])
+        self.assertEqual(self.queued, [])
+
+    def test_not_queued_after_a_failure(self):
+        with mock.patch.object(generate, "generate", side_effect=RuntimeError("boom")):
+            job = self.do(self.body(process=True))
+        self.assertEqual(job.status, "failed")
+        self.assertEqual(self.queued, [])
+
+    def test_not_queued_after_a_cancel(self):
+        def cancel(*a, **kw):
+            next(iter(self.c.jobs.jobs.values())).cancel.set()
+            return self.fake(*a, **kw)
+        with mock.patch.object(generate, "generate", cancel):
+            job = self.do(self.body(process=True))
+        self.assertEqual(job.status, "cancelled")
+        self.assertEqual(self.queued, [])
+
+    def test_a_library_song(self):
+        self.folder_song()
+        sid = self.scan()["Band - Tune"]
+        job = self.library_job(sid, {"bass": ["expert"]}, "inplace", process=True)
+        self.assertEqual(job.status, "done", job.error)
+        self.assertEqual([(service.song_id(s), kind) for s, kind in self.queued], [(sid, "full")])
+
+    def test_the_audio_s_video_is_tried_first(self):
+        def download(video_id, dest):
+            shutil.copyfile(self.wav, dest + ".wav")
+            return dest + ".wav"
+        with mock.patch.object(self.c.game_yt, "download_audio", side_effect=download), \
+                mock.patch.object(youtube.GATE, "wait_cooldown"), mock.patch.object(service, "_youtube_cover"):
+            job = self.do(self.body(source="youtube", videoId="dQw4w9WgXcQ", process=True))
+        self.assertEqual(job.status, "done", job.error)
+        ((song, _kind),) = self.queued
+        self.assertEqual(self.c.store.song(song.key).get("video_id"), "dQw4w9WgXcQ")
+
+    def test_batch_route_passes_the_option(self):
+        self.serve()
+        code, out = self.request("/api/autochart/batch", {
+            "songs": [{"id": "1", "artist": "Band", "title": "Tune", "duration": 2}],
+            "instruments": ["bass"], "difficulties": ["expert"], "process": True})
+        self.assertEqual(code, 200)
+        self.assertTrue(self.c.jobs.jobs[out["jobs"]["1"]].options["process"])
+
+
+class FollowUpJobTests(AppCase):
+    def test_it_is_an_ordinary_job(self):
+        job = service.start(self.c, {"source": "file", "path": str(self.wav), "artist": "Band", "title": "Tune",
+                                     "instruments": ["bass"], "difficulties": ["expert"], "process": True})
+        made = self.c.jobs.jobs[job["job"]]
+        self.c.jobs.busy = lambda j: j.kind == "full"       # held in the queue, so it can be looked at
+        self.c.jobs.start()
+        end = time.time() + 30
+        while made.status in ("queued", "running", "waiting") and time.time() < end:
+            time.sleep(0.02)
+        (media,) = [j for j in list(self.c.jobs.jobs.values()) if j.kind == "full"]
+        self.assertEqual(media.song_id, made.output)
+        self.c.jobs.cancel(media.id)
+        self.assertEqual(media.status, "cancelled")
+
+
 class SpotifyTrackTests(unittest.TestCase):
     def test_fetch_track(self):
         entity = {"type": "track", "name": "Song", "artists": [{"name": "Artist"}], "duration": 213560,

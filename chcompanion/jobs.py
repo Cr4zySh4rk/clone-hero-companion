@@ -129,7 +129,7 @@ class Job:
                 "status": self.status, "step": self.step, "result": self.result, "error": self.error,
                 "priority": self.priority, "created": self.created, "started": self.started,
                 "finished": self.finished, "videoAdded": self.video_added,
-                **({"output": self.output, "source": self.options.get("source")} if self.kind == "autochart" else {})}
+                **({"output": self.output, "source": self.options.get("source"), "process": bool(self.options.get("process"))} if self.kind == "autochart" else {})}
 
 
 class JobManager:
