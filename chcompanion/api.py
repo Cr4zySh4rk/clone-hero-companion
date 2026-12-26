@@ -1010,7 +1010,7 @@ def _install_friend(c, body: dict) -> dict:
         from .autochart import service
         same: dict = {}
         for r in chart:
-            key = recipe.key(recipe.of_row(r))
+            key = recipe.key(recipe.for_row(r))
             if key not in same:
                 same[key] = service.recipe_job(c, r, mark_fav=r["song_key"] in fav_keys, process=process)
             by_key[r["song_key"]] = same[key]
@@ -1040,7 +1040,14 @@ def _missing_favs(c) -> list[dict]:
     have_c = {(r.get("checksum") or "").upper() for r in rows} - {""}
     have_i = {norm_key(f"{r.get('artist', '')} - {r.get('name', '')}") + "|" + norm_key(r.get("charter") or "") for r in rows}
     have_r = {recipe.key(m) for m in map(recipe.of_row, rows) if m}
+
+    def recharted(r):       # an old auto-chart's row beside the recipe row that replaced it
+        old = recipe.legacy_row(r)
+        return bool(old) and recipe.key(old) in have_r
+    rows = [r for r in rows if not recharted(r)]
     for r in c.libmgr.missing_favs():
+        if recharted(r):
+            continue
         made_how = recipe.of_row(r)
         if made_how:        # the same song can have several auto-charts: only the recipe tells them apart
             if recipe.key(made_how) not in have_r and r["song_key"] not in have_k:
@@ -1097,7 +1104,12 @@ def fav_counts(c, missing: list[dict] | None = None) -> dict:
 def _cloud_fav(r: dict, c) -> dict:
     nf = c.cloudsync.not_found
     auto = recipe.state(r)
-    return {"key": r["song_key"], "artist": r.get("artist"), "name": r.get("name"), "charter": r.get("charter"),
+    artist, name = r.get("artist"), r.get("name")
+    if auto:
+        artist, name = recipe.clean_name(artist), recipe.clean_name(name)
+        if r["song_key"] in nf and recipe.legacy_row(r):
+            auto = "failed"             # the search found nothing: offer Auto-chart as well
+    return {"key": r["song_key"], "artist": artist, "name": name, "charter": r.get("charter"),
             "album": r.get("album"), "checksum": r.get("checksum"), "notFound": not auto and r["song_key"] in nf, "auto": auto, "addedAt": r.get("added_at"), "unknown": bool(r.get("unknown"))}
 
 
@@ -1105,7 +1117,9 @@ def _install_cloud_favs(c, body: dict) -> dict:
     """Resolve missing favourites (recorded source, then Chorus Encore, then RhythmVerse) and queue their downloads."""
     from .cloud import resolve_favourite
     keys = set(body.get("keys") or [])
-    rows = [r for r in _missing_favs(c) if (not keys or r["song_key"] in keys) and not r.get("unknown")]
+    wanted = [r for r in _missing_favs(c) if not keys or r["song_key"] in keys]
+    rows = [r for r in wanted if not r.get("unknown")]
+    known = len(rows)
     process = body.get("process", c.settings()["auto_process_downloads"])
 
     def one(r):
@@ -1133,7 +1147,7 @@ def _install_cloud_favs(c, body: dict) -> dict:
             c.libmgr.set_fav([s], True)
             rk = getattr(c.cloudsync, "rekey", None)
             if rk:
-                made_how = recipe.of_song(s)
+                made_how = recipe.for_song(s)
                 rk(r["song_key"], recipe.key(made_how) if made_how else c.libmgr.chart_key(s, compute=True))
         have += 1
     rows = todo
@@ -1153,13 +1167,20 @@ def _install_cloud_favs(c, body: dict) -> dict:
                                   priority=PRIO_USER))
                 queued += 1
     # auto-charts are made again from their recipes; file ones wait for the user to choose the file
+    states = [recipe.state(r) for r in auto]
     if not body.get("noAutochart"):
         from .autochart import service
-        for r in auto:
-            if recipe.state(r) == "recipe":
-                _submit_once(c, service.recipe_job(c, r, mark_fav=True, process=process))
-                queued += 1
-    return {"queued": queued, "notFound": missing, "failed": failed, "alreadyHave": have}
+        charting = set()
+        for r, st in zip(auto, states):
+            if st == "recipe":
+                job = service.recipe_job(c, r, mark_fav=True, process=process)
+                _submit_once(c, job)
+                charting.add(job.id)
+        queued += len(charting)
+    # what was left out and why, so that the button never does nothing without saying so
+    return {"queued": queued, "notFound": missing, "failed": failed, "alreadyHave": have,
+            "needFile": states.count("file"), "skippedAuto": states.count("recipe") if body.get("noAutochart") else 0,
+            "cantInstall": states.count("old") + len(wanted) - known}
 
 
 def _need_model(body: dict | None = None) -> dict | None:

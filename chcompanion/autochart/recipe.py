@@ -12,15 +12,16 @@ import json
 import urllib.parse
 
 from .. import __version__
-from ..library import strip_tags
+from ..library import AUTOCHART_CHARTER, clean_auto_name as clean_name, strip_tags
 from ..sources import links
 
 INI_KEY = "autochart_recipe"
 KEY_PREFIX = "autochart:"       # the cloud song_key: the same on every computer, whatever the chart's checksum
-CHARTER = "Clone Hero Companion Auto-chart"
+CHARTER = AUTOCHART_CHARTER
 INSTRUMENTS = ("guitar", "bass", "drums", "rhythm")
 DIFFICULTIES = ("easy", "medium", "hard", "expert")
 NEW_KINDS = ("search", "spotify", "apple", "youtube", "file")
+LEGACY_INSTRUMENTS = ("guitar", "bass", "drums")     # what an auto-chart without a recipe is charted with
 ORIGINAL_SOURCE = ("encore_md5", "url", "rv_id", "rv_url")
 ART_HOSTS = (".scdn.co", ".spotifycdn.com", ".mzstatic.com", ".ytimg.com")
 
@@ -161,15 +162,47 @@ def of_row(row: dict) -> dict | None:
     return clean(src.get("autochart")) if isinstance(src, dict) and src.get("autochart") else None
 
 
+def legacy(artist: str, name: str, charter: str, album: str = "") -> dict | None:
+    """The recipe for an auto-chart made before recipes: search for the song by its names. None for anything that
+    is not recognisably one (our charter alone, or a name with a suffix earlier builds added)."""
+    name = strip_tags(name or "")
+    if strip_tags(charter or "") != CHARTER and clean_name(name) == name:
+        return None
+    return clean({"kind": "search", "artist": clean_name(strip_tags(artist or "")), "title": clean_name(name),
+                  "album": strip_tags(album or ""), "instruments": LEGACY_INSTRUMENTS, "difficulties": DIFFICULTIES}
+                 if name else None)
+
+
+def legacy_row(row: dict) -> dict | None:
+    src = row.get("source")
+    if row.get("unknown") or (isinstance(src, dict) and src.get("autochart")):
+        return None
+    return legacy(row.get("artist"), row.get("name"), row.get("charter"), row.get("album"))
+
+
+def for_row(row: dict) -> dict | None:
+    """How to make a row's auto-chart again: its recipe, else the one made up for an old auto-chart."""
+    return of_row(row) or legacy_row(row)
+
+
+def for_song(song) -> dict | None:
+    if song.meta.get(INI_KEY):
+        return of_song(song)
+    return legacy(song.artist, song.name, song.meta.get("charter") or song.meta.get("frets"), song.meta.get("album"))
+
+
 def is_auto_charter(charter: str) -> bool:
     return CHARTER in strip_tags(charter or "")
 
 
 def state(row: dict) -> str | None:
     """None for an ordinary chart (look it up online); for an auto-chart "recipe" (chart it again here), "file"
-    (made from an audio file: the user has to choose it) or "old" (made before recipes: nothing to go on)."""
+    (made from an audio file: the user has to choose it) or "old" (nothing to go on: a broken recipe, or parts added
+    to someone's chart before recipes). One made before recipes is charted from a search for its names."""
     r = of_row(row)
     if r is None:
+        if legacy_row(row):
+            return "recipe"
         src = row.get("source")
         broken = isinstance(src, dict) and src.get("autochart")
         return "old" if broken or is_auto_charter(row.get("charter") or "") else None

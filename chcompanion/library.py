@@ -53,6 +53,15 @@ def _read_text(p: Path) -> str:
     return raw.decode("latin-1", "replace")
 
 
+AUTOCHART_CHARTER = "Clone Hero Companion Auto-chart"
+_AUTO_SUFFIX = re.compile(r"\s*\((?:(?:harmonix|neversoft|hybrid) like|auto-chart)\)", re.I)
+
+
+def clean_auto_name(s: str) -> str:
+    """An auto-chart's artist or title without the suffixes earlier builds added."""
+    return _AUTO_SUFFIX.sub("", s or "").strip() or (s or "")
+
+
 @dataclass
 class Song:
     path: Path                 # folder, or the .sng file
@@ -66,6 +75,12 @@ class Song:
     @property
     def name(self) -> str:
         return strip_tags(self.meta.get("name", "")) or self.path.stem
+
+    @property
+    def shown_name(self) -> str:
+        """The name in the app's lists. ``name`` stays as song.ini has it: the song's identity is built on it."""
+        who = strip_tags(self.meta.get("charter", "") or self.meta.get("frets", ""))
+        return clean_auto_name(self.name) if AUTOCHART_CHARTER in who else self.name
 
     @property
     def display(self) -> str:
@@ -99,7 +114,7 @@ class Song:
 
     def to_public(self) -> dict:
         return {
-            "key": self.key, "artist": self.artist, "name": self.name,
+            "key": self.key, "artist": self.artist, "name": self.shown_name,
             "album": strip_tags(self.meta.get("album", "")),
             "year": strip_tags(self.meta.get("year", "")).lstrip(", "),
             "charter": strip_tags(self.meta.get("charter", "") or self.meta.get("frets", "")),

@@ -385,7 +385,7 @@ class Friends:
             for m in (row.get("checksum"), row.get("md5"), None if made_how else src.get("encore_md5")):
                 if m and m.upper() in by_md5:
                     return by_md5[m.upper()]
-            if made_how:
+            if made_how or recipe.legacy_row(row):
                 return lm._match_in(row, songs)
             a = favmatch.artist_key(row.get("artist") or "")
             if not a:
@@ -400,6 +400,8 @@ class Friends:
         out = []
         for r in rows:
             s = find(r)
-            out.append({**r, "present": s is not None, "id": song_id(s) if s is not None else None,
-                        "auto": recipe.state(r)})
+            auto = recipe.state(r)
+            shown = {k: recipe.clean_name(r[k]) for k in ("artist", "name") if auto and r.get(k)}
+            out.append({**r, **shown, "present": s is not None, "id": song_id(s) if s is not None else None,
+                        "auto": auto})
         return out

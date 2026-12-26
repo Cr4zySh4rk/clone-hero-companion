@@ -45,7 +45,7 @@ class RecipeTests(unittest.TestCase):
 
     def test_row_states_and_no_online_lookup(self):
         boom = mock.Mock(side_effect=AssertionError("searched online"))
-        old = {"artist": "Band", "name": "Tune", "charter": recipe.CHARTER, "source": {}}
+        old = {"artist": "Band", "name": "Tune", "charter": "Someone + " + recipe.CHARTER, "source": {}}
         file = {**old, "source": {"autochart": {**self.NEW, "kind": "file"}}}
         for row, state in ((old, "old"), (file, "file"), ({**old, "source": {"autochart": self.NEW}}, "recipe")):
             self.assertEqual(recipe.state(row), state)
@@ -143,13 +143,13 @@ class SyncCase(AppCase):
         r = service.start_batch(self.c, self.search_body())
         self.assertIn("jobs", r, r)
         self.finish(self.c)
-        return self.star(self.c, "Band - Tune (Auto-chart)")
+        return self.star(self.c, "Band - Tune")
 
 
 class OtherComputerTests(SyncCase):
     def test_recipe_is_in_song_ini_and_on_the_row(self):
         row = self.chart_on_a()
-        ini = chartio.read_song_ini(self.songs / "Band - Tune (Auto-chart)")
+        ini = chartio.read_song_ini(self.songs / "Band - Tune")
         made = json.loads(ini["autochart_recipe"])
         self.assertEqual((made["kind"], made["trackId"], made["videoId"], made["instruments"]),
                          ("search", "42", "abcdefghijk", ["bass", "drums"]))
@@ -160,8 +160,8 @@ class OtherComputerTests(SyncCase):
         job = self.do({"source": "file", "path": str(self.wav), "artist": "Band", "title": "Tune",
                        "instruments": ["bass"], "difficulties": ["expert"]})
         self.assertEqual(job.status, "done", job.error)
-        text = chartio.read_song_ini(self.songs / "Band - Tune (Auto-chart)")["autochart_recipe"]
-        row = self.star(self.c, "Band - Tune (Auto-chart)")
+        text = chartio.read_song_ini(self.songs / "Band - Tune")["autochart_recipe"]
+        row = self.star(self.c, "Band - Tune")
         for blob in (text, json.dumps(row["source"])):
             for secret in ("tone", ".wav", self.tmp.name, "path"):
                 self.assertNotIn(secret, blob)
@@ -195,7 +195,7 @@ class OtherComputerTests(SyncCase):
     def test_a_matching_song_already_there_is_linked(self):
         row = self.chart_on_a()
         b = self.other_computer()
-        shutil.copytree(self.songs / "Band - Tune (Auto-chart)", b.library.roots[0] / "Copied")
+        shutil.copytree(self.songs / "Band - Tune", b.library.roots[0] / "Copied")
         b.libmgr.rescan()
         b.cloudsync.sync_favorites()
         self.assertEqual(len(b.libmgr.fav_ids()), 1)
@@ -208,7 +208,7 @@ class OtherComputerTests(SyncCase):
 
     def test_trashed_here_is_charted_again(self):
         self.chart_on_a()
-        shutil.rmtree(self.songs / "Band - Tune (Auto-chart)")
+        shutil.rmtree(self.songs / "Band - Tune")
         self.c.libmgr.rescan()
         self.c.cloudsync.sync_favorites()
         self.assertEqual(len(api._missing_favs(self.c)), 1)
@@ -228,7 +228,7 @@ class OtherComputerTests(SyncCase):
     def test_file_row_waits_for_the_file(self):
         self.do({"source": "file", "path": str(self.wav), "artist": "Band", "title": "Tune",
                  "instruments": ["bass"], "difficulties": ["expert"]})
-        row = self.star(self.c, "Band - Tune (Auto-chart)")
+        row = self.star(self.c, "Band - Tune")
         b = self.other_computer()
         b.cloudsync.sync_favorites()
         self.assertEqual([api._cloud_fav(r, b)["auto"] for r in api._missing_favs(b)], ["file"])
@@ -239,22 +239,13 @@ class OtherComputerTests(SyncCase):
         self.assertEqual(self.fake.calls[-1]["instruments"], ("bass",))
         self.assertEqual(list(self.remote), [row["song_key"]])
 
-    def test_old_auto_chart_without_a_recipe(self):
-        self.remote["AAAA"] = {"song_key": "AAAA", "checksum": "AAAA", "artist": "Band", "name": "Tune",
-                               "charter": service.CHARTER, "album": "", "source": {}, "added_at": "2026-01-01"}
-        b = self.other_computer()
-        b.cloudsync.sync_favorites()
-        (item,) = [api._cloud_fav(r, b) for r in api._missing_favs(b)]
-        self.assertEqual((item["auto"], item["notFound"]), ("old", False))
-        self.assertEqual(api._install_cloud_favs(b, {}), {"queued": 0, "notFound": [], "failed": 0, "alreadyHave": 0})
-
     def test_library_recipe_fetches_the_original_then_adds_the_parts(self):
         d = self.folder_song()
         original = self.songs.parent / "original"
         shutil.copytree(d, original)
         job = self.library_job(self.scan()[d.name], {"bass": ["expert"]})
         self.assertEqual(job.status, "done", job.error)
-        row = self.star(self.c, "Band - Tune (Auto-chart)")
+        row = self.star(self.c, "Band - Tune 2")
         made = row["source"]["autochart"]
         self.assertEqual((made["kind"], made["cells"], made["original"]["charter"]),
                          ("library", {"bass": ["expert"]}, "Someone"))
@@ -272,7 +263,7 @@ class OtherComputerTests(SyncCase):
             self.assertEqual(api._install_cloud_favs(b, {})["queued"], 1)
             self.finish(b)
         self.assertEqual(find.call_args[0][0]["charter"], "Someone")
-        new = b.library.roots[0] / b.settings()["download_subdir"] / "Band - Tune (Auto-chart)"
+        new = b.library.roots[0] / b.settings()["download_subdir"] / "Band - Tune 2"
         self.assertEqual(set(chartio.read_chart(new).parts), {("guitar", "expert"), ("bass", "expert")})
         self.assertEqual([b.libmgr.get(i).path for i in b.libmgr.fav_ids()], [new])
         self.assertEqual(api._missing_favs(b), [])
@@ -294,8 +285,149 @@ class OtherComputerTests(SyncCase):
         # the song the user had is not touched: the parts went into a copy, which is the favourite
         self.assertEqual((b.library.roots[0] / "Band - Tune" / "notes.chart").read_bytes(),
                          (original / "notes.chart").read_bytes())
-        self.assertEqual([b.libmgr.get(i).path.name for i in b.libmgr.fav_ids()], ["Band - Tune (Auto-chart)"])
+        self.assertEqual([b.libmgr.get(i).path.name for i in b.libmgr.fav_ids()], ["Band - Tune 2"])
         self.assertEqual(list(self.remote), [row["song_key"]])
+
+
+def legacy_row(key, name, charter=recipe.CHARTER, source=None):
+    return {"song_key": key, "checksum": key, "artist": "Band", "name": name, "charter": charter, "album": "LP",
+            "source": source or {}, "added_at": "2026-01-01T00:00:00Z"}
+
+
+class LegacyTests(SyncCase):
+    """Auto-charts made before recipes, with the suffixes earlier builds added."""
+
+    def add_remote(self, *rows):
+        self.remote.update({r["song_key"]: r for r in rows})
+
+    def items(self, c):
+        return [api._cloud_fav(r, c) for r in api._missing_favs(c)]
+
+    def legacy_folder(self, c):
+        d = c.library.roots[0] / "Band - Tune (Auto-chart)"
+        d.mkdir()
+        (d / "song.ini").write_text(f"[song]\nname = Tune (hybrid like)\nartist = Band\nalbum = LP\n"
+                                    f"charter = {recipe.CHARTER}\n", encoding="utf-8")
+        chartio.write_chart(d / "notes.chart", guitar_chart())
+        shutil.copyfile(self.wav, d / "song.wav")
+        return d
+
+    def test_recipe_is_made_up_from_the_clean_names(self):
+        for suffix in ("(harmonix like)", "(Neversoft Like)", "(hybrid like)", "(Auto-chart)"):
+            row = legacy_row("AAAA", f"Tune (Clean Version) {suffix}")
+            made = recipe.for_row(row)
+            self.assertEqual((made["kind"], made["artist"], made["title"], made["album"]),
+                             ("search", "Band", "Tune (Clean Version)", "LP"))
+            self.assertEqual(made["instruments"], ["guitar", "bass", "drums"])
+            self.assertEqual(made["difficulties"], list(recipe.DIFFICULTIES))
+            self.assertEqual(recipe.state(row), "recipe")
+        self.assertIsNone(recipe.for_row(legacy_row("A", "Tune", "Harmonix")))
+        self.assertEqual(recipe.state(legacy_row("A", "Tune", source={"autochart": "broken"})), "old")
+
+    def test_install_all_charts_them_and_replaces_the_rows(self):
+        self.add_remote(legacy_row("AAAA", "Tune (hybrid like)"), legacy_row("BBBB", "Other (neversoft like)"))
+        b = self.other_computer()
+        b.cloudsync.sync_favorites()
+        self.assertEqual({(i["name"], i["auto"]) for i in self.items(b)}, {("Tune", "recipe"), ("Other", "recipe")})
+        out = api._install_cloud_favs(b, {"keys": []})
+        self.assertEqual((out["queued"], out["cantInstall"], out["needFile"]), (2, 0, 0))
+        self.finish(b)
+        made = b.library.roots[0] / b.settings()["download_subdir"]
+        self.assertEqual({p.name for p in made.iterdir()}, {"Band - Tune", "Band - Other"})
+        self.assertEqual(chartio.read_song_ini(made / "Band - Tune")["name"], "Tune")
+        self.assertEqual(self.items(b), [])
+        b.cloudsync.sync_favorites()
+        self.assertEqual(sorted(r["name"] for r in self.remote.values()), ["Other", "Tune"])
+        self.assertTrue(all(k.startswith(recipe.KEY_PREFIX) for k in self.remote), list(self.remote))
+        self.writes.clear()
+        b.cloudsync.sync_favorites()
+        self.assertEqual(self.writes, [])
+        self.assertEqual(len(b.libmgr.fav_ids()), 2)
+
+    def test_a_computer_with_the_old_chart_does_not_bring_the_row_back(self):
+        d = self.legacy_folder(self.c)
+        ini = (d / "song.ini").read_bytes()
+        self.c.libmgr.rescan()
+        (song,) = self.c.library.songs
+        self.assertEqual(song.to_public()["name"], "Tune")
+        self.assertEqual(self.c.libmgr.entry(song)["name"], "Tune")
+        md5 = self.c.libmgr.chart_md5(song, compute=True)
+        self.c.libmgr.set_fav([song], True)
+        # it was in the cloud under its checksum, and another computer has charted it again since
+        self.c.cloudsync.state["synced"] = [md5]
+        made = recipe.for_song(song)
+        key = recipe.key(made)
+        self.add_remote(legacy_row(key, "Tune", source={"autochart": made}) | {"checksum": "CCCC"})
+        for _again in range(2):
+            self.c.cloudsync.sync_favorites()
+            self.assertEqual(list(self.remote), [key])
+            self.assertEqual(len(self.c.libmgr.fav_ids()), 1)
+        self.assertEqual((d / "song.ini").read_bytes(), ini)
+
+    def test_the_old_chart_s_own_row_takes_the_new_key(self):
+        self.legacy_folder(self.c)
+        self.c.libmgr.rescan()
+        (song,) = self.c.library.songs
+        md5 = self.c.libmgr.chart_md5(song, compute=True)
+        self.c.libmgr.set_fav([song], True)
+        self.c.cloudsync.state["synced"] = [md5]
+        self.add_remote(legacy_row(md5, "Tune (hybrid like)"))
+        self.c.cloudsync.sync_favorites()
+        (row,) = self.remote.values()
+        self.assertEqual((row["name"], row["song_key"]), ("Tune", recipe.key(recipe.for_song(song))))
+        self.assertIn("autochart", row["source"])
+        self.assertEqual(len(self.c.libmgr.fav_ids()), 1)
+
+    def test_setlist_entry_points_at_the_new_chart(self):
+        b = self.other_computer()
+        self.add_remote(legacy_row("A" * 32, "Tune (hybrid like)"))
+        b.cloudsync.sync_favorites()
+        api._install_cloud_favs(b, {})
+        self.finish(b)
+        from chcompanion import setlists
+        stale = {k: legacy_row("A" * 32, "Tune (hybrid like)")[k] for k in cloud.FAV_COLUMNS}
+        b.cloudsync._setlist_state()["meta"]["A" * 32] = stale
+        b.cloudsync.set_lists_shared(True)
+        sent = []
+        b.cloud.rest = lambda method, path, params=None, body=None, prefer=None: sent.append(body) if body else []
+        with mock.patch.object(setlists, "list_all", return_value=[{"name": "Night", "entries": [("a" * 32, 100)]}]):
+            self.assertEqual(b.cloudsync.sync_setlists(), 1)
+        ((item,),) = [x["p_items"] for x in sent]
+        self.assertEqual(item["name"], "Tune")
+        self.assertEqual(item["checksum"], b.libmgr.chart_md5(b.library.songs[0], compute=True))
+
+    def test_install_all_says_why_nothing_can_be_installed(self):
+        file = {**RecipeTests.NEW, "kind": "file"}
+        self.add_remote(legacy_row("AAAA", "Tune", source={"autochart": file}),
+                        legacy_row("BBBB", "Other", "Someone + " + recipe.CHARTER))
+        b = self.other_computer()
+        b.cloudsync.sync_favorites()
+        self.assertEqual(api._install_cloud_favs(b, {}), {"queued": 0, "notFound": [], "failed": 0, "alreadyHave": 0,
+                                                          "needFile": 1, "skippedAuto": 0, "cantInstall": 1})
+
+    def test_a_search_that_finds_nothing_offers_auto_chart(self):
+        self.add_remote(legacy_row("AAAA", "Tune (hybrid like)"))
+        b = self.other_computer()
+        b.cloudsync.sync_favorites()
+        b.game_yt.search = lambda song: []
+        self.assertEqual(api._install_cloud_favs(b, {})["queued"], 1)
+        b.jobs.start()
+        end = time.time() + 30
+        while any(j.status in ("queued", "running", "waiting") for j in b.jobs.jobs.values()) and time.time() < end:
+            time.sleep(0.02)
+        (job,) = b.jobs.jobs.values()
+        self.assertEqual(job.status, "failed")
+        self.assertIn("Open Auto-chart", job.error)
+        self.assertEqual([i["auto"] for i in self.items(b)], ["failed"])
+
+    def test_new_songs_never_get_a_suffix(self):
+        body = self.search_body()
+        body["songs"][0]["title"] = "Tune (hybrid like)"
+        self.assertIn("jobs", service.start_batch(self.c, body))
+        self.finish(self.c)
+        d = self.songs / "Band - Tune"
+        self.assertEqual([p.name for p in self.songs.iterdir()], [d.name])
+        self.assertEqual(chartio.read_song_ini(d)["name"], "Tune")
 
 
 class FriendTests(SyncCase):

@@ -1073,6 +1073,7 @@ async function chartFile(body) {
 }
 function cloudFavButton(i) {
   if (i.auto === "file") return `<button data-file="${esc(i.key)}">${esc(tr("ac.choose"))}</button>`;
+  if (i.auto === "failed") return `<button data-k="${esc(i.key)}">${esc(tr("cloud.install"))}</button><button data-ac="${esc(i.key)}">${esc(tr("cloud.auto_open"))}</button>`;
   if (i.auto === "old") return `<button data-ac="${esc(i.key)}">${esc(tr("cloud.auto_open"))}</button>`;
   return `<button data-k="${esc(i.key)}"${i.unknown ? " disabled" : ""}>${esc(tr("cloud.install"))}</button>`;
 }
@@ -1092,7 +1093,16 @@ function renderCloudFavs() {
     btn.disabled = true;
     try {
       const r = await askModel("/api/cloud/favorites/install", { keys, process: $("#cfProcess").checked });
-      toast(tr("toast.downloading", { count: r.queued }) + (r.notFound.length ? " · " + tr("toast.not_found_online", { count: r.notFound.length }) : "") + (r.failed ? " · " + tr("cloud.lookup_failed", { count: r.failed }) : ""), 5000);
+      const said = [
+        r.queued && tr("toast.downloading", { count: r.queued }),
+        r.alreadyHave && tr("toast.skipped_have", { count: r.alreadyHave }),
+        r.needFile && tr("friends.need_file", { count: r.needFile }),
+        r.skippedAuto && tr("cloud.skipped_auto", { count: r.skippedAuto }),
+        r.cantInstall && tr("cloud.cant_install", { count: r.cantInstall }),
+        r.notFound.length && tr("toast.not_found_online", { count: r.notFound.length }),
+        r.failed && tr("cloud.lookup_failed", { count: r.failed }),
+      ].filter(Boolean);
+      toast(said.join(" · ") || tr("friends.nothing_to_do"), 6000);
       pollJobs(true); await loadCloud();
     } catch (e) { toast(e.message, 4500); }
     btn.disabled = false;

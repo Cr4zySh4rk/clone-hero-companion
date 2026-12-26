@@ -38,7 +38,6 @@ log = logging.getLogger(__name__)
 AUDIO_EXTS = (".mp3", ".ogg", ".opus", ".wav", ".flac", ".m4a")
 INSTRUMENTS = ("guitar", "bass", "drums", "rhythm")
 DIFFICULTIES = chartio.DIFFICULTIES
-SUFFIX = " (Auto-chart)"
 STYLE = "hybrid"        # the only charting style the app makes (conventions.py); requests cannot choose one
 MAX_PICKS = 25
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -51,6 +50,10 @@ SEPARATION_LOCK = threading.Lock()      # one separation at a time: each needs a
 
 class AutochartError(RuntimeError):
     pass
+
+
+class NoAudioError(AutochartError):
+    """The search found no audio for the song."""
 
 
 # ================================================================ audio files
@@ -385,6 +388,7 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
     artist, title = _ini_line(body.get("artist") or ""), _ini_line(body.get("title") or "")
     if not instruments or not difficulties:
         raise AutochartError(_("ac.err.pick"))
+    artist, title = recipes.clean_name(artist), recipes.clean_name(title)
     if not artist or not title:
         raise AutochartError(_("ac.err.names"))
     opts = {"source": source, "artist": artist, "title": title, "album": _ini_line(body.get("album") or ""),
@@ -596,8 +600,8 @@ def _folder_name(name: str) -> str:
 
 
 def _publish(stage: Path, parent: Path, base: str) -> Path:
-    """Move a finished staging folder to "<base> (Auto-chart)", numbered if that exists."""
-    name = _folder_name(base) + SUFFIX
+    """Move a finished staging folder to "<base>" (the song's own name), numbered if that exists."""
+    name = _folder_name(base)
     dest, n = parent / name, 1
     while dest.exists():
         n += 1
@@ -660,7 +664,7 @@ def _youtube_audio(c, o: dict, progress, work: Path) -> Path:
         cands = yt.search(Song(work, False, {"artist": o["artist"], "name": o["title"], **length}))
         hit = next((x for x in cands if x["score"] >= youtube.MIN_SCORE), None)
     if hit is None:
-        raise AutochartError(_("ac.err.no_youtube"))
+        raise NoAudioError(_("ac.err.no_youtube"))
     progress(_("ac.step.downloading"))
     o["usedVideo"] = hit["id"]
     return Path(yt.download_audio(hit["id"], str(work / "audio")))
@@ -672,6 +676,8 @@ def _run_new(c, o: dict, progress, work: Path) -> Path:
     source = Path(o["path"]) if o["source"] == "file" else _youtube_audio(c, o, progress, work)
     if not source.is_file():
         raise AutochartError(_("ac.err.file_gone"))
+    # no suffixes in song.ini or the folder name, whatever an older row or recipe called the song
+    o = {**o, "artist": recipes.clean_name(o["artist"]), "title": recipes.clean_name(o["title"])}
     sub = c.settings()["download_subdir"]
     root = c.library.roots[0] if c.library.roots else c.data_dir / "Songs"
     parent = root / sub if sub else root
@@ -871,9 +877,11 @@ def _run_library(c, o: dict, progress, work: Path) -> tuple[str, str | None]:
             _copy_song(song, stage)
             target = _notes_file(stage)
             updates = _ini_updates(chartio.read_song_ini(stage), todo, have, new, rhythm, copy=True)
+            if song.shown_name != song.name:
+                updates["name"] = song.shown_name
             _merge_into(target, new, rhythm)
             set_ini(stage / "song.ini", {**updates, **line})
-            dest = _publish(stage, parent, song.path.stem if song.is_sng else song.path.name)
+            dest = _publish(stage, parent, recipes.clean_name(song.path.stem if song.is_sng else song.path.name))
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         made_id = _index(c, dest)
@@ -918,7 +926,7 @@ def _in_place(c, song: Song, folder: Path, notes: Path, todo, have, new, rhythm,
 def recipe_job(c, row: dict, *, mark_fav: bool, process: bool, path: str = "") -> Job:
     """The job that makes the auto-chart of a favourite / setlist row on this computer (not yet submitted). A job
     already queued or running for the same recipe is returned instead. ``path``: the audio file, for a "file" one."""
-    made_how = recipes.of_row(row)
+    made_how = recipes.for_row(row)
     key = recipes.key(made_how)
     for job in list(getattr(c.jobs, "jobs", {}).values()):
         if job.options.get("recipe_key") == key and job.status in ("queued", "waiting", "running"):
@@ -926,7 +934,8 @@ def recipe_job(c, row: dict, *, mark_fav: bool, process: bool, path: str = "") -
                 job.options.update(mark_fav=True, fav_key=row.get("song_key"))
             return job
     opts = {"source": "sync", "recipe": made_how, "recipe_key": key, "separates": True, "mark_fav": mark_fav,
-            "fav_key": row.get("song_key"), "process": process, "path": path}
+            "fav_key": row.get("song_key"), "process": process, "path": path,
+            "legacy": recipes.of_row(row) is None}
     title = _("ac.job_title", name=f"{made_how['artist']} - {made_how['title']}")
     return Job("autochart", title, options=opts, priority=PRIO_USER)
 
@@ -935,7 +944,7 @@ def _local_recipe(c, made_how: dict) -> Song | None:
     """A song here that was made by the same recipe."""
     key = recipes.key(made_how)
     for song in list(c.library.songs):
-        have = recipes.of_song(song)
+        have = recipes.for_song(song)
         if have and recipes.key(have) == key and song.path.exists():
             return song
     return None
@@ -955,7 +964,14 @@ def _run_recipe(c, job: Job, progress, work: Path) -> str:
     song = _local_recipe(c, o["recipe"])
     fresh = song is None
     if fresh:
-        song = _from_recipe(c, job, progress, work, o["recipe"])
+        try:
+            song = _from_recipe(c, job, progress, work, o["recipe"])
+        except NoAudioError:
+            if not o.get("legacy"):
+                raise
+            if o.get("fav_key"):        # the list now offers Auto-chart, to chart it from a link
+                c.cloudsync.not_found.add(o["fav_key"])
+            raise AutochartError(_("ac.err.no_match_legacy")) from None
     if o.get("mark_fav"):
         _link_favourite(c, o.get("fav_key"), song)
     job.output = song_id(song)

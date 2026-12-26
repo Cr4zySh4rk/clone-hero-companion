@@ -180,7 +180,7 @@ class LibraryTests(AppCase):
         job = self.library_job(self.scan()["Band - Tune"], {"bass": ["expert"], "drums": ["expert", "easy"]})
         self.assertEqual(job.status, "done", job.error)
         self.assertEqual({p.name: p.read_bytes() for p in d.iterdir()}, before)
-        new = self.songs / "Band - Tune (Auto-chart)"
+        new = self.songs / "Band - Tune 2"
         self.assertEqual({p.name for p in new.iterdir()},
                          {"song.ini", "notes.chart", "album.png", "guitar.wav", "drums.wav", "song.wav"})
         chart = chartio.read_chart(new)
@@ -260,7 +260,7 @@ class LibraryTests(AppCase):
         job = self.library_job(self.scan()["Packed.sng"], {"bass": ["expert"]})
         self.assertEqual(job.status, "done", job.error)
         self.assertEqual(path.read_bytes(), before)
-        new = self.songs / "Packed (Auto-chart)"
+        new = self.songs / "Packed"
         self.assertEqual({p.name for p in new.iterdir()}, {"song.ini", "notes.chart", "song.wav"})
         self.assertEqual(chartio.read_song_ini(new)["name"], "Tune")
 
@@ -319,7 +319,7 @@ class NewSongTests(AppCase):
     def test_new_song_folder_and_ini(self):
         job = self.do(self.body())
         self.assertEqual(job.status, "done", job.error)
-        new = self.songs / "A_B - New_ Song (Auto-chart)"
+        new = self.songs / "A_B - New_ Song"
         self.assertEqual({p.name for p in new.iterdir()}, {"song.ogg", "notes.chart", "song.ini"})
         ini = chartio.read_song_ini(new)
         self.assertEqual({k: ini[k] for k in ("name", "artist", "album", "charter", "pro_drums", "delay")},
@@ -339,7 +339,7 @@ class NewSongTests(AppCase):
         self.assertEqual(self.fake.calls[-1]["style"], "hybrid")
         again = self.do(self.body())
         self.assertEqual(again.status, "done", again.error)
-        self.assertTrue((self.songs / "A_B - New_ Song (Auto-chart) 2").is_dir())
+        self.assertTrue((self.songs / "A_B - New_ Song 2").is_dir())
 
     def test_a_failure_leaves_nothing_behind_and_is_shown(self):
         with mock.patch.object(generate, "generate", side_effect=RuntimeError("boom")), \
@@ -399,7 +399,7 @@ class NewSongTests(AppCase):
             self.assertEqual(job.status, "done", job.error)
             self.assertNotIn("style", job.options)
             self.assertEqual(self.fake.calls[-1]["style"], "hybrid")
-            new = self.songs / f"A_B - Tune {style} (Auto-chart)"
+            new = self.songs / f"A_B - Tune {style}"
             self.assertEqual(chartio.read_song_ini(new)["name"], f"Tune {style}")
 
 
@@ -411,7 +411,7 @@ class BetaBuildTests(AppCase):
         job = self.library_job(self.scan()["Band - Tune"], {"bass": ["expert"]}, style="neversoft")
         self.assertEqual(job.status, "done", job.error)
         self.assertEqual(self.fake.calls[-1]["style"], "hybrid")
-        self.assertEqual(chartio.read_song_ini(self.songs / "Band - Tune (Auto-chart)")["name"], "Tune")
+        self.assertEqual(chartio.read_song_ini(self.songs / "Band - Tune 2")["name"], "Tune")
 
 
 class SpotifyTrackTests(unittest.TestCase):
@@ -574,7 +574,7 @@ class SongSourceTests(AppCase):
         jobs = self.wait(out["jobs"].values())
         self.assertEqual({j.public()["source"] for j in jobs}, {"search"})
         self.assertEqual({p.name for p in self.songs.iterdir()},
-                         {"Band - Song 1 (Auto-chart)", "Band - Song 2 (Auto-chart)"})
+                         {"Band - Song 1", "Band - Song 2"})
         self.assertEqual(self.hits.call_args[0][0], "Band")
 
     def test_a_batch_ignores_the_style(self):
@@ -583,7 +583,7 @@ class SongSourceTests(AppCase):
             self.wait(out["jobs"].values())
         self.assertEqual([c["style"] for c in self.fake.calls], ["hybrid", "hybrid"])
         self.assertEqual({p.name for p in self.songs.iterdir()},
-                         {"Band - Song 1 (Auto-chart)", "Band - Song 1 (Auto-chart) 2"})
+                         {"Band - Song 1", "Band - Song 1 2"})
         self.assertEqual({chartio.read_song_ini(p)["name"] for p in self.songs.iterdir()}, {"Song 1"})
 
     def test_a_bad_pick_queues_nothing(self):

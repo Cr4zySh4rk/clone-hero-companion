@@ -334,7 +334,7 @@ class CloudSync:
     def fav_key_of(self, s) -> str:
         """Cloud song_key of one chart: its checksum when known, else artist-name|charter|relative path. An
         auto-chart is keyed by its recipe: charted again elsewhere it has another checksum but is the same one."""
-        made_how = recipe.of_song(s)
+        made_how = recipe.for_song(s)
         return recipe.key(made_how) if made_how else self.lm.chart_key(s)
 
     @staticmethod
@@ -345,8 +345,12 @@ class CloudSync:
     def _record(self, s) -> dict:
         m = s.meta
         src = self.lm.source_of(s)
+        made_how, artist, name = recipe.for_song(s), s.artist, s.shown_name
+        if made_how:
+            artist, name = recipe.clean_name(artist), recipe.clean_name(name)
+            src = src if src.get("autochart") else {"autochart": made_how}
         return {"song_key": self.fav_key_of(s), "checksum": self.lm.chart_md5(s),
-                "artist": s.artist, "name": s.name, "charter": strip_tags(m.get("charter", "") or m.get("frets", "")),
+                "artist": artist, "name": name, "charter": strip_tags(m.get("charter", "") or m.get("frets", "")),
                 "album": strip_tags(m.get("album", "")), "source": src}
 
     def _tomb_keys(self, s) -> set[str]:
@@ -479,7 +483,9 @@ class CloudSync:
             keyed.setdefault(self.fav_key_of(s), s)
         # 2. removals made on another machine: a chart that was in the cloud at the last sync and is gone now
         synced = set(self.state.get("synced") or [])
-        gone = [s for k, s in keyed.items() if lm.is_fav(s, sets) and k in synced and k not in remote]
+        # (an old auto-chart was keyed by its checksum before it was keyed by the recipe made up for it)
+        gone = [s for k, s in keyed.items() if lm.is_fav(s, sets) and (ks := {k, lm.chart_key(s)}) & synced
+                and not ks & set(remote)]
         if gone:
             lm.set_fav(gone, False, notify=False)
             sets = lm._fav_sets()
@@ -542,7 +548,8 @@ class CloudSync:
         for k, r in self.missing_local_favourites().items():       # a trashed chart stays a favourite in the cloud
             if self.is_legacy_key(k):
                 continue
-            if k in synced_before and k not in remote:
+            old = recipe.legacy_row(r)
+            if k not in remote and (k in synced_before or (old and recipe.key(old) in remote)):
                 dropped.append(r["store_key"])      # it was in the cloud at the last sync and is gone now: removed on another machine
             else:
                 local.setdefault(k, r)
@@ -615,12 +622,24 @@ class CloudSync:
         for name in [n for n in st["sig"] if n not in local]:       # deleted here since the last sync
             c.rest("DELETE", "setlists", {"owner": f"eq.{self._uid()}", "name": f"eq.{name}"}, prefer="return=minimal")
             st["sig"].pop(name, None)
+        present = {h for h in (lm.chart_md5(s) for s in self._songs()) if h}
+        made_here = {recipe.key(m): s for s in self._songs() if (m := recipe.for_song(s))}
+
+        def current(h, rec):
+            """A setlist entry whose auto-chart is not here: the one charted again since, else its clean record."""
+            old = recipe.legacy_row(rec) if rec and h not in present else None
+            made = old or (recipe.of_row(rec) if rec and h not in present else None)
+            if not made:
+                return rec
+            if (s := made_here.get(recipe.key(made))) is not None:
+                return self._record(s)
+            return {**rec, "artist": old["artist"], "name": old["title"], "source": {"autochart": old}} if old else rec
         sent = 0
         for name, entries in local.items():
             items = []
             for h, _speed in entries:
                 h = h.upper()
-                items.append(meta.get(h) or {"song_key": h, "checksum": h, "artist": "", "name": "", "charter": "",
+                items.append(current(h, meta.get(h)) or {"song_key": h, "checksum": h, "artist": "", "name": "", "charter": "",
                                               "album": "", "source": {}})
             sig = hashlib.md5(json.dumps(items, sort_keys=True).encode()).hexdigest()
             if st["sig"].get(name) == sig and name in remote:

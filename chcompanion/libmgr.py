@@ -144,7 +144,7 @@ class LibraryManager:
         except OSError:
             added = 0
         return {
-            "id": song_id(s), "key": s.key, "name": s.name, "artist": s.artist,
+            "id": song_id(s), "key": s.key, "name": s.shown_name, "artist": s.artist,
             "album": strip_tags(m.get("album", "")), "year": strip_tags(m.get("year", "")).lstrip(", "),
             "genre": strip_tags(m.get("genre", "")),
             "charter": strip_tags(m.get("charter", "") or m.get("frets", "")),
@@ -530,6 +530,7 @@ class LibraryManager:
     def _match_in(self, row: dict, songs: list[Song]) -> Song | None:
         src = row.get("source") or {}
         made_how = recipe.of_row(row)
+        old = None if made_how else recipe.legacy_row(row)
         # with a recipe, a recorded download is the chart the parts were added to, not this one
         md5s = {(m or "").upper() for m in (row.get("md5"), row.get("checksum"),
                                             None if made_how else src.get("encore_md5"))} - {""}
@@ -537,12 +538,16 @@ class LibraryManager:
             for s in songs:
                 if self.chart_md5(s) in md5s:
                     return s
-        if made_how:        # otherwise only a song made the same way will do
-            want = recipe.key(made_how)
-            same = [s for s in songs if (have := recipe.of_song(s)) and recipe.key(have) == want]
-            sets = self._fav_sets()
-            return min(same, key=lambda s: (not self.is_fav(s, sets), str(s.path))) if same else None
-        want_a, want_n, want_c = favmatch.artist_key(row.get("artist") or ""), row.get("name") or "", row.get("charter") or ""
+        if made_how or old:
+            want = recipe.key(made_how or old)
+            same = [s for s in songs if (have := recipe.for_song(s)) and recipe.key(have) == want]
+            if same:
+                sets = self._fav_sets()
+                return min(same, key=lambda s: (not self.is_fav(s, sets), str(s.path)))
+            if made_how:        # otherwise only a song made the same way will do
+                return None
+        want_a, want_n, want_c = favmatch.artist_key((old or row).get("artist") or ""), \
+            (old["title"] if old else row.get("name") or ""), row.get("charter") or ""
         if not want_a or not want_n:
             return None
         has_c = bool(favmatch.fold(want_c))
@@ -552,7 +557,7 @@ class LibraryManager:
         for s in songs:
             if favmatch.artist_key(s.artist) != want_a:
                 continue
-            tier = favmatch.title_tier(want_n, s.name)
+            tier = favmatch.title_tier(want_n, s.shown_name)
             if tier is None or (has_c and not favmatch.charter_ok(want_c, self.charter_of(s))):
                 continue
             hits.append(((tier, 1 if favmatch.is_bad(s.name) and not want_bad else 0, 0 if self.is_fav(s, sets) else 1, str(s.path)), s))
