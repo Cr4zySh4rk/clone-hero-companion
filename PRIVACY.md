@@ -1,6 +1,6 @@
 # Privacy policy — Clone Hero Companion
 
-_Last updated: 13 November 2026_
+_Last updated: 26 December 2026_
 
 Clone Hero Companion runs on your own computer. Signing in is optional; everything except cloud sync works without an account.
 
@@ -19,6 +19,8 @@ Sharing is off by default. If you turn on sharing, all your friends can see your
 
 ## Other services the app talks to
 YouTube (through yt-dlp), lyrics providers, Chorus Encore, RhythmVerse and the public CH Leaderboards API, to find videos, lyrics, charts and public scores. Only search terms such as song titles are sent.
+
+**Auto-chart.** Charts are made on your computer; your audio files and library are not uploaded. The auto-chart song search sends the text you type to Apple's iTunes Search API, and the search results' cover pictures are loaded from Apple. A Spotify, Apple Music or YouTube link you paste is used to look the song up with that service, and the audio and cover art are fetched from YouTube or the service concerned. The model that separates the instruments is downloaded from this project's GitHub releases, once and only after you agree (a newer model, if one is offered, is downloaded only if you accept it).
 
 **YouTube PO tokens.** To get HD video, the app runs a small local server (bgutil) that creates anonymous Proof-of-Origin tokens. It listens on `127.0.0.1` only and talks to YouTube and Google directly, the way a web browser does, without your account or cookies. Nothing about this goes to us.
 

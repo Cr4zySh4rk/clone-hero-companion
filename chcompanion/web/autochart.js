@@ -1,5 +1,5 @@
-/* Auto-chart (beta): make Clone Hero charts from an audio file, a song link, a song search or a song in the library.
-   Loaded only by beta builds (the server adds the script tag); it adds its own nav button and page. */
+/* Auto-chart: make Clone Hero charts from an audio file, a song link, a song search or a song in the library.
+   It adds its own nav button and page (loaded after app.js). */
 (() => {
 "use strict";
 const { api, toast, ask, esc, fmtLen, dn, show, pollJobs, openSong, addPage } = window.CHC;
@@ -28,7 +28,7 @@ view.className = "view";
 view.id = "view-autochart";
 view.innerHTML = `
   <header class="bar">
-    <h2 data-i18n="ac.title"></h2><span class="pill mid" data-i18n="ac.beta"></span>
+    <h2 data-i18n="ac.title"></h2>
     <div class="seg" id="acSrc">
       <button data-src="file" class="on" data-i18n="ac.src.file"></button>
       <button data-src="link" data-i18n="ac.src.link"></button>
@@ -82,8 +82,6 @@ view.innerHTML = `
       <div class="ac-checks">${DIFFS.map((d) => check("diff", d, "diff." + d, true)).join("")}</div>
     </section>
     <section class="ac-card">
-      <label class="ac-field ac-style"><span data-i18n="ac.style"></span>
-        <select id="acStyle"><option value="hybrid" data-i18n="ac.style.hybrid" selected></option><option value="harmonix" data-i18n="ac.style.harmonix"></option><option value="neversoft" data-i18n="ac.style.neversoft"></option></select></label>
       <div data-panel="library" class="ac-output" hidden>
         <h3 data-i18n="ac.output"></h3>
         <label class="ac-check"><input type="radio" name="acOut" value="copy" checked> <span data-i18n="ac.output.copy"></span></label>
@@ -322,13 +320,12 @@ view.addEventListener("change", (e) => {
 
 /* ------------------------------------------------------------ start */
 function request() {
-  const style = $("#acStyle").value;
   if (ac.src === "library") {
     const cells = Object.fromEntries(PARTS.map((p) => [p, [...(ac.cells[p] || [])]]));
-    return { source: "library", id: ac.song, cells, style, output: ac.output };
+    return { source: "library", id: ac.song, cells, output: ac.output };
   }
   const picked = (g) => $$(`input[data-${g}]`, view).filter((c) => c.checked).map((c) => c.dataset[g]);
-  const options = { instruments: picked("inst"), difficulties: picked("diff"), style };
+  const options = { instruments: picked("inst"), difficulties: picked("diff") };
   if (ac.src === "search") {
     return { songs: ac.results.filter((s) => ac.picks.has(s.id))
       .map(({ id, artist, title, album, artUrl, duration }) => ({ id, artist, title, album, artUrl, duration })), ...options };

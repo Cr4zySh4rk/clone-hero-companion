@@ -1,4 +1,4 @@
-"""The Auto-chart feature of the app (beta): its HTTP routes and the "autochart" job.
+"""The Auto-chart feature of the app: its HTTP routes and the "autochart" job.
 
 Sources: an audio file, a song link (Spotify or Apple Music: audio searched on YouTube; YouTube: that video's audio),
 songs picked in the song search, or a song already in the library. All but the last make a new song folder; for a library song only the missing instruments / difficulties are made, into a copy
@@ -17,8 +17,6 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-import chcompanion
-
 from .. import cancel as _cancel
 from .. import youtube
 from ..align import chart_audio_files, ffmpeg_path
@@ -33,7 +31,6 @@ from ..process import run as run_process
 from ..sources import itunes, links, spotify
 from ..sng import open_sng, write_sng
 from . import chartio, models
-from .conventions import STYLES
 
 log = logging.getLogger(__name__)
 
@@ -41,9 +38,7 @@ AUDIO_EXTS = (".mp3", ".ogg", ".opus", ".wav", ".flac", ".m4a")
 INSTRUMENTS = ("guitar", "bass", "drums", "rhythm")
 DIFFICULTIES = chartio.DIFFICULTIES
 SUFFIX = " (Auto-chart)"
-# Beta builds name songs after their style instead, so the two styles of a song can be compared.
-STYLE_SUFFIX = {s: f" ({s} like)" for s in STYLES}
-_STYLE_SUFFIX_RE = re.compile(r"(?:\s*\((?:harmonix|neversoft|hybrid) like\)(?: \d+)?)+$", re.I)
+STYLE = "hybrid"        # the only charting style the app makes (conventions.py); requests cannot choose one
 MAX_PICKS = 25
 CHARTER = "Clone Hero Companion Auto-chart"
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -57,13 +52,6 @@ SEPARATION_LOCK = threading.Lock()      # one separation at a time: each needs a
 
 class AutochartError(RuntimeError):
     pass
-
-
-def styled_name(name: str, style: str) -> str:
-    """The song name with the beta style suffix (replacing one it already has); unchanged outside beta builds."""
-    if not chcompanion.BETA:
-        return name
-    return _STYLE_SUFFIX_RE.sub("", name) + STYLE_SUFFIX[style]
 
 
 # ================================================================ audio files
@@ -382,7 +370,6 @@ def _clean_list(values, allowed) -> list:
 def _options(c, body: dict) -> tuple[dict, str, bool]:
     """(job options, job title, needs the separation model) from a start request."""
     source = body.get("source")
-    style = body.get("style") if body.get("style") in STYLES else "hybrid"
     if source == "library":
         song = c.libmgr.get(str(body.get("id") or ""))
         if song is None:
@@ -394,7 +381,7 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
             raise AutochartError(_("ac.err.pick"))
         if not info["hasAudio"] and any(t["audio"] for t in todo.values()):
             raise AutochartError(_("ac.err.no_audio"))
-        opts = {"source": source, "song": song_id(song), "cells": cells, "style": style,
+        opts = {"source": source, "song": song_id(song), "cells": cells,
                 "output": "inplace" if body.get("output") == "inplace" else "copy"}
         return opts, song.display, needs_separation(todo, set(info["stems"]))
     if source not in ("file", "spotify", "apple", "search", "youtube"):
@@ -407,7 +394,7 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
     if not artist or not title:
         raise AutochartError(_("ac.err.names"))
     opts = {"source": source, "artist": artist, "title": title, "album": _ini_line(body.get("album") or ""),
-            "instruments": instruments, "difficulties": difficulties, "style": style}
+            "instruments": instruments, "difficulties": difficulties}
     if source == "file":
         opts["path"] = _audio_info(str(body.get("path") or ""))["path"]
     elif source == "youtube":
@@ -452,11 +439,11 @@ def start(c, body: dict) -> dict:
 
 
 def start_batch(c, body: dict) -> dict:
-    """One job per song picked in the search, all with the same instruments, difficulties and style."""
+    """One job per song picked in the search, all with the same instruments and difficulties."""
     songs = body.get("songs")
     if not isinstance(songs, list) or not 0 < len(songs) <= MAX_PICKS or not all(isinstance(x, dict) for x in songs):
         raise AutochartError(_("ac.err.pick"))
-    common = {k: body.get(k) for k in ("instruments", "difficulties", "style")}
+    common = {k: body.get(k) for k in ("instruments", "difficulties")}
     ready = [(str(x.get("id") or ""), _options(c, {**x, **common, "source": "search"})) for x in songs]
     question, upgrade = _model_question(body, True)          # all are checked before any is queued
     return question or {"jobs": {key: _submit(c, *item, upgrade) for key, item in ready}}
@@ -505,7 +492,7 @@ def _upload(h, q: dict) -> dict:
 
 
 def handle(h, method: str, path: str, q: dict, body: dict) -> bool:
-    """/api/autochart/*; only reached in beta builds."""
+    """/api/autochart/*."""
     c = h.companion
     route = path[len("/api/autochart/"):]
     try:
@@ -609,10 +596,9 @@ def _folder_name(name: str) -> str:
     return name[:150].rstrip(" .") or "Song"
 
 
-def _publish(stage: Path, parent: Path, base: str, style: str) -> Path:
-    """Move a finished staging folder to "<base> (Auto-chart)" (beta: the style suffix), numbered if that exists."""
-    base = _folder_name(base)
-    name = styled_name(base, style) if chcompanion.BETA else base + SUFFIX
+def _publish(stage: Path, parent: Path, base: str) -> Path:
+    """Move a finished staging folder to "<base> (Auto-chart)", numbered if that exists."""
+    name = _folder_name(base) + SUFFIX
     dest, n = parent / name, 1
     while dest.exists():
         n += 1
@@ -690,7 +676,7 @@ def _run_new(c, job: Job, progress, work: Path) -> str:
         split = "rhythm" in wanted
         parts = tuple(i for i in chartio.INSTRUMENTS if i in wanted or (i == "guitar" and split))
         levels = tuple(d for d in DIFFICULTIES if d in o["difficulties"] or d == "expert")     # expert: intensity
-        chart = _generate(progress, True, audio=str(stage / "song.ogg"), instruments=parts, style=o["style"],
+        chart = _generate(progress, True, audio=str(stage / "song.ogg"), instruments=parts, style=STYLE,
                           difficulties=levels, split_guitar=split)
         rhythm = getattr(chart, "rhythm", None) or {}
         diffs = {}
@@ -704,15 +690,14 @@ def _run_new(c, job: Job, progress, work: Path) -> str:
             raise AutochartError(_("ac.err.nothing"))
         _cancel.check()
         progress(_("ac.step.writing"))
-        name = styled_name(o["title"], o["style"])
-        generate.write(stage / "notes.chart", chart, {"Name": name, "Artist": o["artist"], "Album": o["album"],
+        generate.write(stage / "notes.chart", chart, {"Name": o["title"], "Artist": o["artist"], "Album": o["album"],
                                                       "Charter": CHARTER, "MusicStream": "song.ogg"})
         length = probe(stage / "song.ogg")["duration"]
         _write_ini(stage / "song.ini", {
-            "name": name, "artist": o["artist"], "album": o["album"], "charter": CHARTER,
+            "name": o["title"], "artist": o["artist"], "album": o["album"], "charter": CHARTER,
             "song_length": int(length * 1000), **{f"diff_{i}": diffs[i] for i in INSTRUMENTS},
             "pro_drums": "True", "delay": 0})
-        dest = _publish(stage, parent, f"{o['artist']} - {o['title']}", o["style"])
+        dest = _publish(stage, parent, f"{o['artist']} - {o['title']}")
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     job.output = _index(c, dest)
@@ -837,11 +822,11 @@ def _run_library(c, job: Job, progress, work: Path) -> str:
         if separates:
             _ensure_model(progress, job.options.get("upgrade", False))
         made = _generate(progress, separates, audio=[folder / n for n in names], stems=stems or None,
-                         instruments=instruments, style=o["style"], difficulties=levels, split_guitar=split,
+                         instruments=instruments, style=STYLE, difficulties=levels, split_guitar=split,
                          timeline=chart, delay=delay + chart.offset)
     if any(t["reduce"] for t in todo.values()):
         progress(_("ac.step.reducing"))
-    new, rhythm = _new_chart(chart, todo, have, made, o["style"])
+    new, rhythm = _new_chart(chart, todo, have, made, STYLE)
     if not new.parts and not rhythm.parts:
         raise AutochartError(_("ac.err.nothing"))
     _cancel.check()
@@ -854,11 +839,9 @@ def _run_library(c, job: Job, progress, work: Path) -> str:
             _copy_song(song, stage)
             target = _notes_file(stage)
             updates = _ini_updates(chartio.read_song_ini(stage), todo, have, new, rhythm, copy=True)
-            if chcompanion.BETA:
-                updates["name"] = styled_name(chartio.read_song_ini(stage).get("name") or song.name, o["style"])
             _merge_into(target, new, rhythm)
             set_ini(stage / "song.ini", updates)
-            dest = _publish(stage, parent, song.path.stem if song.is_sng else song.path.name, o["style"])
+            dest = _publish(stage, parent, song.path.stem if song.is_sng else song.path.name)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         job.output = _index(c, dest)

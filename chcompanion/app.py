@@ -1105,8 +1105,6 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if p in ("/", "/app", "/index.html"):
                 html = resource_path("web", "app.html").read_bytes()
-                if chcompanion.BETA:      # beta-only pages are added by their own script
-                    html = html.replace(b"</body>", b'<script src="/static/autochart.js"></script>\n</body>')
                 return self._send(200, _branded(html), "text/html; charset=utf-8")
             if p in ("/now", "/karaoke"):
                 html = resource_path("web", "index.html").read_bytes()
@@ -1120,7 +1118,7 @@ class Handler(BaseHTTPRequestHandler):
             if p.startswith("/static/"):
                 name = p.rsplit("/", 1)[-1]
                 f = resource_path("web", name)
-                if not f.is_file() or "/" in name or "\\" in name or (name == "autochart.js" and not chcompanion.BETA):
+                if not f.is_file() or "/" in name or "\\" in name:
                     return self._json({"error": _("api.not_found")}, 404)
                 ctype = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml",
                          "png": "image/png"}.get(name.rsplit(".", 1)[-1], "application/octet-stream")
@@ -1171,7 +1169,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         p = url.path
         # an uploaded audio file is streamed to disk by its route, not read here as JSON
-        b = {} if chcompanion.BETA and p == "/api/autochart/upload" else self._body()
+        b = {} if p == "/api/autochart/upload" else self._body()
         u = getattr(c, "updater", None)
         if u is not None and u.required and p not in UPDATE_OPEN_POSTS:
             # a stale tab must not keep working on an outdated app; the update screen's own calls stay open

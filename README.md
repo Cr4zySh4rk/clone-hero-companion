@@ -47,6 +47,10 @@ Charts with a vocals part already show lyrics. For the rest, time-synced lyrics 
 <p align="center"><img src="docs/screenshots/sync-panel.jpg" width="360" alt="Sync editor in the song panel, previewing the music video"><br>
 <sub>The sync editor: preview the music video against the song and nudge the video or lyrics until they line up, then save it to the game.</sub></p>
 
+### 🎸 Auto-chart
+
+Generate drums, lead guitar and bass charts in Easy–Expert from an MP3 (or other audio file), a song search, or a Spotify / Apple Music / YouTube link, and fill in missing instruments and difficulties for songs already in your library. Charting runs locally on your computer (the instrument separation model is downloaded once, on first use). Computer-made charts are a starting point and will not match hand-made ones.
+
 ### ⭐ Favourites, also in the game
 
 <img src="docs/screenshots/favourites.jpg" alt="Favourites view" width="100%">

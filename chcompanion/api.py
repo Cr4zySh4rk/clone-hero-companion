@@ -35,10 +35,8 @@ def handle(h, method: str, path: str, query: dict, body: dict) -> bool:
     lm = c.libmgr
     q = {k: v[-1] for k, v in query.items()}
 
-    # ---------------------------------------------------------------- auto-chart (beta builds only)
+    # ---------------------------------------------------------------- auto-chart
     if path.startswith("/api/autochart/"):
-        if not chcompanion.BETA:
-            return False
         from .autochart import service
         return service.handle(h, method, path, q, body)
 

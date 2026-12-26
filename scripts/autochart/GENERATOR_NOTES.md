@@ -622,7 +622,11 @@ of which separation 185 s; peak memory 2.5 GB; the written chart reads back iden
 
 ## Hybrid style
 
-The app's default ("Best of both"): Harmonix charting with Neversoft sustains. `conventions.style_for(aspect,
+The shipped app (from 2.13.0) uses only this style: `service.STYLE = "hybrid"`, with no style choice in the UI or
+the API (a `style` in a request is ignored). `harmonix` and `neversoft` stay as internal code paths, because hybrid
+is built from them and the eval scripts run them.
+
+Hybrid is Harmonix charting with Neversoft sustains. `conventions.style_for(aspect,
 style)` is the only place that says which official style "hybrid" follows: `notes` -> Harmonix (onset, chord and
 drum thresholds, frets and chord shapes, reducer, HOPOs, star power, open notes off), `sustain` -> Neversoft
 (`sustain_threshold`, `sustain_min`, `sustain_gap`, the Easy/Medium sustain limit). `generate.build_levels` builds

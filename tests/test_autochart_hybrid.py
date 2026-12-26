@@ -29,7 +29,7 @@ def check_resolver():
         assert style_for("notes", style) == style_for("sustain", style) == style
     with unittest.TestCase().assertRaises(ValueError):
         style_for("drums", "hybrid")
-    assert generate.STYLES == service.STYLES == conventions.STYLES == ("harmonix", "neversoft", "hybrid")
+    assert generate.STYLES == conventions.STYLES == ("harmonix", "neversoft", "hybrid")
 
 
 @cases("instrument", ("guitar", "bass", "drums"))
@@ -199,14 +199,13 @@ def check_events_hold_by_the_neversoft_rules():
     assert ev["hybrid"]["length"].sum() > 0 == ev["harmonix"]["length"].sum()
 
 
-def check_service_passes_the_style_on():
+def check_service_takes_no_style():
     c = mock.Mock()
     body = {"source": "youtube", "videoId": "dQw4w9WgXcQ", "artist": "A", "title": "T", "instruments": ["guitar"],
             "difficulties": ["expert"]}
-    assert service._options(c, body)[0]["style"] == "hybrid"
-    for style in conventions.STYLES:
-        assert service._options(c, {**body, "style": style})[0]["style"] == style
-    assert service._options(c, {**body, "style": "nope"})[0]["style"] == "hybrid"
+    assert service.STYLE == "hybrid"
+    for style in (None, "nope", *conventions.STYLES):
+        assert "style" not in service._options(c, {**body, "style": style})[0]
 
 
 class HybridTests(unittest.TestCase):

@@ -23,6 +23,14 @@ Charts with a vocals part already show lyrics. For the rest, time-synced lyrics 
 - Per-song sync editor with live video and audio preview, plus a video picker that only offers HD candidates
 - Built-in player to listen to any chart's audio
 
+### Auto-chart
+Make a chart for a song nobody has charted: drums, lead guitar and bass in Easy, Medium, Hard and Expert.
+- Start from an audio file (MP3, OGG, Opus, WAV, FLAC or M4A), a song search, or a Spotify, Apple Music, YouTube Music or YouTube link (audio is fetched from YouTube)
+- Fill in missing instruments and difficulties for songs already in your library; existing parts are never regenerated
+- Charting runs on your computer; the instrument separation model is downloaded once on first use, and about 2 GB of free memory is needed
+- Computer-made charts are a starting point and do not match hand-made ones
+Guide: https://cloneherocompanion.com/guide.html#auto-chart
+
 ### Favourites, also in the game
 Star songs with one click (or press F). The app keeps a Favourites setlist in sync, so the same list is one click away inside Clone Hero.
 

@@ -49,7 +49,7 @@ function ask({ title, text = "", input = null, select = null, ok = null, cancel 
 
 /* ================================================================ navigation */
 let currentView = "library";
-const pages = {};           // pages added by their own script (beta features): view -> { show(), refresh(), jobs(snap) }
+const pages = {};           // pages added by their own script: view -> { show(), refresh(), jobs(snap) }
 function setFilter(f) {
   st.filter = f;
   $$("#libFilters button").forEach((b) => b.classList.toggle("on", b.dataset.f === f));
@@ -71,7 +71,7 @@ function teleView(view) {
 setInterval(() => teleEvent("heartbeat", { view: TELE_VIEWS.has(currentView) ? currentView : "other", focused: document.hasFocus() }), 300000);
 function show(view) {
   if (view === "favs") { show("library"); setFilter(viewFilter("favs")); $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === "favs")); return; }
-  currentView = view; if (pages[view]) clearTimeout(teleViewTimer); else teleView(view);      // beta pages report no statistics
+  currentView = view; if (pages[view]) clearTimeout(teleViewTimer); else teleView(view);      // these pages report no statistics
   $$("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
   $$(".view").forEach((v) => v.classList.toggle("on", v.id === "view-" + view));
   $("#detail").hidden = !(view === "library" && activeId);

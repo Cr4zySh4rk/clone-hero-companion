@@ -64,7 +64,7 @@ class FakeGenerate:
 
 @unittest.skipUnless(generate and ffmpeg_path(), "needs numpy and ffmpeg")
 class AppCase(unittest.TestCase):
-    beta = True
+    beta = False
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)     # the library's background scan may still write
@@ -180,7 +180,7 @@ class LibraryTests(AppCase):
         job = self.library_job(self.scan()["Band - Tune"], {"bass": ["expert"], "drums": ["expert", "easy"]})
         self.assertEqual(job.status, "done", job.error)
         self.assertEqual({p.name: p.read_bytes() for p in d.iterdir()}, before)
-        new = self.songs / "Band - Tune (hybrid like)"
+        new = self.songs / "Band - Tune (Auto-chart)"
         self.assertEqual({p.name for p in new.iterdir()},
                          {"song.ini", "notes.chart", "album.png", "guitar.wav", "drums.wav", "song.wav"})
         chart = chartio.read_chart(new)
@@ -260,9 +260,9 @@ class LibraryTests(AppCase):
         job = self.library_job(self.scan()["Packed.sng"], {"bass": ["expert"]})
         self.assertEqual(job.status, "done", job.error)
         self.assertEqual(path.read_bytes(), before)
-        new = self.songs / "Packed (hybrid like)"
+        new = self.songs / "Packed (Auto-chart)"
         self.assertEqual({p.name for p in new.iterdir()}, {"song.ini", "notes.chart", "song.wav"})
-        self.assertEqual(chartio.read_song_ini(new)["name"], "Tune (hybrid like)")
+        self.assertEqual(chartio.read_song_ini(new)["name"], "Tune")
 
     def test_sng_entries_cannot_leave_the_folder(self):
         for bad in ("../x", "a/../../x", "C:/x", ".."):
@@ -319,11 +319,11 @@ class NewSongTests(AppCase):
     def test_new_song_folder_and_ini(self):
         job = self.do(self.body())
         self.assertEqual(job.status, "done", job.error)
-        new = self.songs / "A_B - New_ Song (hybrid like)"
+        new = self.songs / "A_B - New_ Song (Auto-chart)"
         self.assertEqual({p.name for p in new.iterdir()}, {"song.ogg", "notes.chart", "song.ini"})
         ini = chartio.read_song_ini(new)
         self.assertEqual({k: ini[k] for k in ("name", "artist", "album", "charter", "pro_drums", "delay")},
-                         {"name": "New: Song (hybrid like)", "artist": "A/B", "album": "LP", "charter": service.CHARTER,
+                         {"name": "New: Song", "artist": "A/B", "album": "LP", "charter": service.CHARTER,
                           "pro_drums": "True", "delay": "0"})
         self.assertAlmostEqual(int(ini["song_length"]), 2000, delta=100)
         self.assertEqual(ini["diff_bass"], "-1")
@@ -336,10 +336,10 @@ class NewSongTests(AppCase):
                          {(i, d) for i in ("guitar", "drums") for d in ("hard", "expert")})
         self.assertEqual(job.output, self.scan()[new.name])
         self.assertEqual(job.public()["source"], "file")
-        self.assertEqual(self.fake.calls[-1]["style"], "hybrid")        # the default
+        self.assertEqual(self.fake.calls[-1]["style"], "hybrid")
         again = self.do(self.body())
         self.assertEqual(again.status, "done", again.error)
-        self.assertTrue((self.songs / "A_B - New_ Song (hybrid like) 2").is_dir())
+        self.assertTrue((self.songs / "A_B - New_ Song (Auto-chart) 2").is_dir())
 
     def test_a_failure_leaves_nothing_behind_and_is_shown(self):
         with mock.patch.object(generate, "generate", side_effect=RuntimeError("boom")), \
@@ -387,25 +387,31 @@ class NewSongTests(AppCase):
         self.assertEqual(self.request("/api/autochart/start", self.body(path=str(self.songs)))[0], 400)
         self.assertEqual(self.request("/api/autochart/start", self.body(instruments=[]))[0], 400)
 
-    def test_page_script_is_served_in_beta(self):
+    def test_page_and_routes_are_served(self):
         self.serve()
         self.assertIn(b"/static/autochart.js", self.request("/")[1])
         self.assertEqual(self.request("/static/autochart.js")[0], 200)
-        self.assertTrue(self.request("/api/settings")[0] == 200)
+        self.assertEqual(self.request("/api/autochart/status")[0], 200)
+
+    def test_a_supplied_style_is_ignored_and_no_suffix_is_added(self):
+        for style in ("harmonix", "neversoft", "nope", None):
+            job = self.do(self.body(style=style, title=f"Tune {style}"))
+            self.assertEqual(job.status, "done", job.error)
+            self.assertNotIn("style", job.options)
+            self.assertEqual(self.fake.calls[-1]["style"], "hybrid")
+            new = self.songs / f"A_B - Tune {style} (Auto-chart)"
+            self.assertEqual(chartio.read_song_ini(new)["name"], f"Tune {style}")
 
 
-class StableBuildTests(AppCase):
-    beta = False
+class BetaBuildTests(AppCase):
+    beta = True
 
-    def test_beta_off_means_404(self):
-        self.serve()
-        for path, body in (("/api/autochart/status", None), ("/api/autochart/song/x", None),
-                           ("/api/autochart/start", {"source": "file"}), ("/api/autochart/pick", {}),
-                           ("/api/autochart/upload?name=a.wav", {}), ("/api/autochart/link", {}),
-                           ("/api/autochart/search", {}), ("/api/autochart/batch", {}),
-                           ("/static/autochart.js", None)):
-            self.assertEqual(self.request(path, body)[0], 404, path)
-        self.assertNotIn(b"autochart", self.request("/")[1])
+    def test_beta_builds_name_songs_like_stable_ones(self):
+        self.folder_song()
+        job = self.library_job(self.scan()["Band - Tune"], {"bass": ["expert"]}, style="neversoft")
+        self.assertEqual(job.status, "done", job.error)
+        self.assertEqual(self.fake.calls[-1]["style"], "hybrid")
+        self.assertEqual(chartio.read_song_ini(self.songs / "Band - Tune (Auto-chart)")["name"], "Tune")
 
 
 class SpotifyTrackTests(unittest.TestCase):
@@ -424,23 +430,11 @@ class SpotifyTrackTests(unittest.TestCase):
         self.assertFalse(service.art_url_ok("https://evil.example/x.scdn.co"))
 
 
-class SuffixTests(unittest.TestCase):
-    def test_only_beta_builds_name_songs_after_their_style(self):
-        with mock.patch.object(chcompanion, "BETA", True):
-            self.assertEqual(service.styled_name("Tune", "harmonix"), "Tune (harmonix like)")
-            self.assertEqual(service.styled_name("Tune", "neversoft"), "Tune (neversoft like)")
-            self.assertEqual(service.styled_name("Tune", "hybrid"), "Tune (hybrid like)")
-            self.assertEqual(service.styled_name("Tune (hybrid like) 2", "harmonix"), "Tune (harmonix like)")
-            self.assertEqual(service.styled_name("Tune (neversoft like)", "hybrid"), "Tune (hybrid like)")
-            self.assertEqual(service.styled_name("Tune (harmonix like) 2", "neversoft"), "Tune (neversoft like)")
-        with mock.patch.object(chcompanion, "BETA", False):
-            self.assertEqual(service.styled_name("Tune", "neversoft"), "Tune")
-
-    def test_video_and_lyrics_lookups_ignore_the_suffix(self):
-        self.assertEqual(youtube.match_name("Tune (harmonix like)"), "Tune")
-        self.assertEqual(clean_title("Tune (neversoft like)"), "Tune")
-        self.assertEqual(clean_title("Tune (hybrid like)"), "Tune")
-        self.assertEqual(youtube.match_name("Tune (hybrid like)"), "Tune")
+class OldSuffixTests(unittest.TestCase):
+    def test_video_and_lyrics_lookups_ignore_the_suffixes_of_beta_songs(self):
+        for name in ("Tune (harmonix like)", "Tune (neversoft like)", "Tune (hybrid like)"):
+            self.assertEqual(clean_title(name), "Tune")
+            self.assertEqual(youtube.match_name(name), "Tune")
 
 
 class LinkTests(unittest.TestCase):
@@ -580,15 +574,17 @@ class SongSourceTests(AppCase):
         jobs = self.wait(out["jobs"].values())
         self.assertEqual({j.public()["source"] for j in jobs}, {"search"})
         self.assertEqual({p.name for p in self.songs.iterdir()},
-                         {"Band - Song 1 (neversoft like)", "Band - Song 2 (neversoft like)"})
+                         {"Band - Song 1 (Auto-chart)", "Band - Song 2 (Auto-chart)"})
         self.assertEqual(self.hits.call_args[0][0], "Band")
 
-    def test_both_styles_of_one_song_live_side_by_side(self):
-        for style in ("harmonix", "neversoft", "hybrid"):
+    def test_a_batch_ignores_the_style(self):
+        for style in ("harmonix", "neversoft"):
             out = service.start_batch(self.c, {"songs": self.picks(1), **self.OPTS, "style": style})
             self.wait(out["jobs"].values())
-        names = {chartio.read_song_ini(p)["name"] for p in self.songs.iterdir()}
-        self.assertEqual(names, {"Song 1 (harmonix like)", "Song 1 (neversoft like)", "Song 1 (hybrid like)"})
+        self.assertEqual([c["style"] for c in self.fake.calls], ["hybrid", "hybrid"])
+        self.assertEqual({p.name for p in self.songs.iterdir()},
+                         {"Band - Song 1 (Auto-chart)", "Band - Song 1 (Auto-chart) 2"})
+        self.assertEqual({chartio.read_song_ini(p)["name"] for p in self.songs.iterdir()}, {"Song 1"})
 
     def test_a_bad_pick_queues_nothing(self):
         for songs in ([], self.picks(service.MAX_PICKS + 1), self.picks(1) + [{"id": "9"}], "x"):
