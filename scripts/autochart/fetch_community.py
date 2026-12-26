@@ -85,6 +85,8 @@ PARTS = ("guitar", "bass", "drums")
 PERIOD = {"encore": 1.2, "rhythmverse": 2.0}       # seconds between API requests
 PER_PAGE = 250
 MAX_SONG_BYTES = 300 << 20
+# Bulk listing identifies itself honestly as a script (never as a browser): if a site blocks it, that is its answer.
+TRAINING_UA = "chc-training-fetch/1.0 (local research script; one request every few seconds)"
 KEEP = re.compile(r"^(notes\.(mid|chart)|song\.ini|(guitar|rhythm|bass|drums(_\d)?|song|vocals(_\d)?|keys|crowd)"
                   r"\.(opus|ogg|mp3|wav))$", re.I)
 
@@ -138,7 +140,7 @@ def polite(source: str, fn, tries: int = 6):
 
 def robots_allows(base: str, path: str) -> bool:
     """False also when robots.txt cannot be read (except 404/410: there is none)."""
-    req = urllib.request.Request(base + "/robots.txt", headers={"User-Agent": rhythmverse.UA})
+    req = urllib.request.Request(base + "/robots.txt", headers={"User-Agent": TRAINING_UA})
     try:
         with urlopen(req, timeout=20) as r:
             text = r.read().decode("utf-8", "replace")
@@ -202,7 +204,7 @@ def rhythmverse_page(page: int) -> tuple[list, int]:
         req = urllib.request.Request(
             f"{rhythmverse.BASE}/api/ch/songfiles/list", data=urllib.parse.urlencode(body).encode(), headers={
                 "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                "X-Requested-With": "XMLHttpRequest", "Accept": "application/json", "User-Agent": rhythmverse.UA})
+                "X-Requested-With": "XMLHttpRequest", "Accept": "application/json", "User-Agent": TRAINING_UA})
         with urlopen(req, timeout=60) as r:
             d = json.loads(r.read().decode("utf-8"))
         if d.get("status") != "success":
@@ -223,7 +225,14 @@ def enumerate_source(source: str, fetch_page, root: Path, max_pages: int = 0) ->
         if path.exists():
             got = F.load(str(path))
         else:
-            batch, n = fetch_page(page)
+            try:
+                batch, n = fetch_page(page)
+            except Exception as e:  # noqa: BLE001
+                code = getattr(e, "code", None)
+                if code in (401, 403, 429):     # blocked or still limited after backing off: stop, keep what we have
+                    log(f"{source}: stopped at page {page} ({e}); keeping the {len(rows)} charts listed so far")
+                    break
+                raise
             got = {"count": n, "rows": batch}
             if n:
                 F.dump(str(path), got)
