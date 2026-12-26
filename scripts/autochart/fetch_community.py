@@ -198,7 +198,7 @@ def encore_page(page: int) -> tuple[list, int]:
 
 def rhythmverse_page(page: int) -> tuple[list, int]:
     body = [("data_type", "full"), ("records", str(PER_PAGE)), ("page", str(page)),
-            ("sort[0][sort_by]", "update_date"), ("sort[0][sort_order]", "ASC")]
+            ("sort[0][sort_by]", "downloads"), ("sort[0][sort_order]", "DESC")]   # most played first: the API pages only so far
 
     def call():
         req = urllib.request.Request(
@@ -217,9 +217,9 @@ def rhythmverse_page(page: int) -> tuple[list, int]:
 
 def enumerate_source(source: str, fetch_page, root: Path, max_pages: int = 0) -> list:
     """All rows of one source, one file per page so a rerun continues where it stopped."""
-    d = root / "enumerate" / source
+    d = root / "enumerate" / (source + ("_by_downloads" if source == "rhythmverse" else ""))
     d.mkdir(parents=True, exist_ok=True)
-    rows, page, last = [], 1, None
+    rows, page, last, seen = [], 1, None, set()
     while not max_pages or page <= max_pages:
         path = d / f"page_{page:05d}.json"
         if path.exists():
@@ -242,7 +242,14 @@ def enumerate_source(source: str, fetch_page, root: Path, max_pages: int = 0) ->
             if last:
                 last.unlink(missing_ok=True)
             break
-        rows += got["rows"]
+        fresh = [r for r in got["rows"] if r["id"] not in seen]
+        if got["rows"] and len(fresh) < len(got["rows"]) / 2:
+            # RhythmVerse stops paging after a fixed number of pages and then sends the same pages again
+            log(f"{source}: page {page} repeats earlier pages; the listing ends here")
+            path.unlink(missing_ok=True)
+            break
+        seen.update(r["id"] for r in fresh)
+        rows += fresh
         last, page = path, page + 1
     return rows
 
