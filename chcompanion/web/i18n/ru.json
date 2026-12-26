@@ -45,7 +45,7 @@
  "ac.inst.bass": "Бас",
  "ac.inst.drums": "Барабаны",
  "ac.inst.rhythm": "Ритм-гитара",
- "ac.inst.split": "Ритм-гитара (как соло, для кооператива)",
+ "ac.inst.split": "Ритм-гитара",
  "ac.output": "Куда сохранить",
  "ac.output.copy": "Сделать копию",
  "ac.output.inplace": "Добавить в исходную песню",

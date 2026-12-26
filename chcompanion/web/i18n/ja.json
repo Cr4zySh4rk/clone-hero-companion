@@ -39,7 +39,7 @@
  "ac.inst.bass": "ベース",
  "ac.inst.drums": "ドラム",
  "ac.inst.rhythm": "リズムギター",
- "ac.inst.split": "リズムギター（リードと同じ・協力プレイ用）",
+ "ac.inst.split": "リズムギター",
  "ac.output": "保存先",
  "ac.output.copy": "コピーを作成",
  "ac.output.inplace": "元の曲に追加",

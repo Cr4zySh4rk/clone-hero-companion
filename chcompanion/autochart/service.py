@@ -354,8 +354,17 @@ def plan(have: dict, cells: dict) -> dict:
     return out
 
 
-def needs_separation(todo: dict, stems: set) -> bool:
-    return any(t["audio"] and ("guitar" if i == "rhythm" else i) not in stems for i, t in todo.items())
+def audio_needs(todo: dict, have: dict) -> set:
+    """The instruments that have to be charted from audio. The rhythm guitar is woven from the Expert lead and
+    bass, so it needs audio only for the one of those the song does not have."""
+    out = {i for i, t in todo.items() if t["audio"] and i != "rhythm"}
+    if todo.get("rhythm", {}).get("audio"):
+        out |= {i for i in ("guitar", "bass") if "expert" not in (have.get(i) or ())}
+    return out
+
+
+def needs_separation(todo: dict, stems: set, have: dict | None = None) -> bool:
+    return bool(audio_needs(todo, have or {}) - stems)
 
 
 # ================================================================ requests
@@ -376,12 +385,12 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
         todo = plan(info["parts"], cells)
         if not todo:
             raise AutochartError(_("ac.err.pick"))
-        if not info["hasAudio"] and any(t["audio"] for t in todo.values()):
+        if not info["hasAudio"] and audio_needs(todo, info["parts"]):
             raise AutochartError(_("ac.err.no_audio"))
         opts = {"source": source, "song": song_id(song), "cells": cells,
                 "output": "inplace" if body.get("output") == "inplace" else "copy",
                 "process": bool(body.get("process"))}
-        return opts, song.display, needs_separation(todo, set(info["stems"]))
+        return opts, song.display, needs_separation(todo, set(info["stems"]), info["parts"])
     if source not in ("file", "spotify", "apple", "search", "youtube"):
         raise AutochartError(_("api.unknown_action"))
     instruments = _clean_list(body.get("instruments"), INSTRUMENTS)
@@ -762,7 +771,7 @@ def _copy_song(song: Song, stage: Path) -> None:
 
 def _new_chart(source_chart, todo: dict, have: dict, made, style: str):
     """(lead/bass/drums Chart, rhythm Chart) holding exactly the parts to add, on the song's timeline."""
-    from . import generate, reduce
+    from . import generate, reduce, rhythm as weaving
 
     def empty():
         return chartio.Chart(source_chart.resolution, list(source_chart.tempos), list(source_chart.timesigs),
@@ -775,19 +784,24 @@ def _new_chart(source_chart, todo: dict, have: dict, made, style: str):
             for diff, notes in out.items():
                 if notes:
                     target.parts[(name, diff)] = notes
-        if t["audio"] and made is not None:
-            for diff in t["audio"]:
-                notes = (getattr(made, "rhythm", None) or {}).get(diff) if inst == "rhythm" \
-                    else made.parts.get((inst, diff))
-                if notes:
-                    target.parts[(name, diff)] = notes
-            if inst == "rhythm":
-                expert = (getattr(made, "rhythm", None) or {}).get("expert")
-                sp = generate.add_star_power(expert, made.resolution, style, "guitar") if expert else []
-            else:
-                sp = made.star_power.get(inst)
-            if sp and not have[inst]:
-                target.star_power[name] = sp
+        if not t["audio"]:
+            continue
+        if inst == "rhythm":
+            lead, bass = (have[i].get("expert") or (made.parts.get((i, "expert")) if made is not None else None) or []
+                          for i in ("guitar", "bass"))
+            woven = weaving.build(lead, bass, source_chart, (*t["audio"], "expert"), style) if lead or bass else {}
+            expert = woven.get("expert")
+            sp = generate.add_star_power(expert, source_chart.resolution, style, "guitar") if expert else []
+        elif made is not None:
+            woven = {d: made.parts.get((inst, d)) for d in t["audio"]}
+            sp = made.star_power.get(inst)
+        else:
+            continue
+        for diff in t["audio"]:
+            if woven.get(diff):
+                target.parts[(name, diff)] = woven[diff]
+        if sp and not have[inst] and target.parts:
+            target.star_power[name] = sp
     return new, rhythm
 
 
@@ -861,25 +875,25 @@ def _run_library(c, o: dict, progress, work: Path) -> tuple[str, str | None]:
         return _("ac.done_nothing"), None
     original = _original_of(c, song)
     made = None
-    charted = {i: t for i, t in todo.items() if t["audio"]}
+    charted = audio_needs(todo, have)
     if charted:
         names = chart_audio_files([p.name for p in folder.iterdir() if p.is_file()])
         if not names:
             raise AutochartError(_("ac.err.no_audio"))
         stems = generate.stems_from_folder(folder) if len(names) > 1 else {}
-        split = "rhythm" in charted
-        instruments = tuple(i for i in chartio.INSTRUMENTS if i in charted or (i == "guitar" and split))
-        levels = tuple(d for d in DIFFICULTIES if any(d in t["audio"] for t in charted.values()) or d == "expert")
+        instruments = tuple(i for i in chartio.INSTRUMENTS if i in charted)
+        levels = tuple(d for d in DIFFICULTIES if d == "expert"
+                       or any(d in todo[i]["audio"] for i in instruments if i in todo))
         ini = chartio.read_song_ini(folder)
         try:
             delay = float(ini.get("delay") or 0) / 1000
         except ValueError:
             delay = 0.0
-        separates = needs_separation(todo, _stem_roles(names))
+        separates = needs_separation(todo, _stem_roles(names), have)
         if separates:
             _ensure_model(progress, o.get("upgrade", False))
         made = _generate(progress, separates, audio=[folder / n for n in names], stems=stems or None,
-                         instruments=instruments, style=STYLE, difficulties=levels, split_guitar=split,
+                         instruments=instruments, style=STYLE, difficulties=levels,
                          timeline=chart, delay=delay + chart.offset)
     if any(t["reduce"] for t in todo.values()):
         progress(_("ac.step.reducing"))

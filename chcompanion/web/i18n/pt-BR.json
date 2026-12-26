@@ -41,7 +41,7 @@
  "ac.inst.bass": "Baixo",
  "ac.inst.drums": "Bateria",
  "ac.inst.rhythm": "Guitarra base",
- "ac.inst.split": "Guitarra base (igual à solo, para cooperativo)",
+ "ac.inst.split": "Guitarra base",
  "ac.output": "Salvar em",
  "ac.output.copy": "Criar uma cópia",
  "ac.output.inplace": "Adicionar à música original",

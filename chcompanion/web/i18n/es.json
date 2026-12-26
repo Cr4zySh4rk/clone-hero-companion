@@ -41,7 +41,7 @@
  "ac.inst.bass": "Bajo",
  "ac.inst.drums": "Batería",
  "ac.inst.rhythm": "Guitarra rítmica",
- "ac.inst.split": "Guitarra rítmica (igual que la solista, para cooperativo)",
+ "ac.inst.split": "Guitarra rítmica",
  "ac.output": "Guardar en",
  "ac.output.copy": "Crear una copia",
  "ac.output.inplace": "Añadir a la canción original",

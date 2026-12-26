@@ -1,0 +1,101 @@
+{
+ "version": 1,
+ "source": "hand-set from the statistics of 60 official rhythm parts; train_rhythm_weave.py replaces it",
+ "mean": {},
+ "std": {},
+ "weights": {
+  "lead": {
+   "bias": 0.8,
+   "l_chord": 0.6,
+   "l_on_beat": 0.2,
+   "f_lead_bass": 0.5
+  },
+  "bass": {
+   "bias": -0.3,
+   "l_solo_like": 1.2,
+   "l_fast_share": 1.5,
+   "sec_solo": 1.0,
+   "b_fast_share": -0.5,
+   "b_fret_move": 0.15,
+   "l_sustain": 0.4,
+   "l_sparse": 0.5,
+   "b_empty": -3.0,
+   "sec_verse": -0.2,
+   "sec_chorus": -0.1,
+   "b_nps": 0.2
+  },
+  "own": {
+   "bias": -1.4,
+   "l_sustain": 1.5,
+   "l_sparse": 1.6,
+   "b_nps": -0.35,
+   "l_nps": -0.2,
+   "b_sustain": 0.5,
+   "sec_intro": 0.2,
+   "sec_outro": 0.3
+  }
+ },
+ "hmm": {
+  "p_switch_start": 0.45,
+  "p_switch_inside": 0.15,
+  "min_run": 2,
+  "min_run_penalty": 8.0
+ },
+ "render": {
+  "lane_shift": {
+   "0": 0.4143,
+   "-1": 0.1965,
+   "-2": 0.1379,
+   "1": 0.1087,
+   "2": 0.0582
+  },
+  "chord_rate": 0.38,
+  "shape_map": {
+   "G": {
+    "GY": 0.0709,
+    "GB": 0.0447,
+    "GR": 0.0419,
+    "BO": 0.026
+   },
+   "Y": {
+    "RY": 0.0654,
+    "YB": 0.036,
+    "RB": 0.0277,
+    "GR": 0.0196
+   },
+   "B": {
+    "RB": 0.0517,
+    "YO": 0.0419,
+    "YB": 0.0344,
+    "RY": 0.0229
+   },
+   "P": {
+    "GR": 0.0366
+   },
+   "R": {
+    "GY": 0.0363,
+    "RB": 0.0296,
+    "RY": 0.0207,
+    "YB": 0.0179
+   },
+   "O": {
+    "YO": 0.0304,
+    "YB": 0.0257,
+    "BO": 0.024
+   }
+  },
+  "own_patterns": {
+   "x.x.x.x.x.x.x.x.": 0.0489,
+   "x...x...x...x...": 0.0434,
+   "x..x.x..x..x.x..": 0.0259,
+   "x.x.............": 0.0212,
+   "x..x.x.xx..xx..x": 0.0212,
+   "x.......x.......": 0.0203,
+   "x.x...x.x.......": 0.0139
+  },
+  "own_max_nps": 3.0,
+  "nps_dense": 7.15,
+  "nps_solo": 5.5,
+  "nps_cap": 8.35
+ }
+}

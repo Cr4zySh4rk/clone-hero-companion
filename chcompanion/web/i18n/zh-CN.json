@@ -39,7 +39,7 @@
  "ac.inst.bass": "贝斯",
  "ac.inst.drums": "鼓",
  "ac.inst.rhythm": "节奏吉他",
- "ac.inst.split": "节奏吉他（与主音相同，用于合作）",
+ "ac.inst.split": "节奏吉他",
  "ac.output": "保存方式",
  "ac.output.copy": "创建副本",
  "ac.output.inplace": "添加到原歌曲",

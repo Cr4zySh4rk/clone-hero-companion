@@ -284,7 +284,9 @@ async function chooseSong(id) {
 function canMake(part, diff) {
   const have = ac.info.parts[part];
   if (have.includes(diff)) return false;
-  return ac.info.hasAudio || have.some((d) => DIFFS.indexOf(d) > DIFFS.indexOf(diff));
+  // the rhythm guitar is woven from the lead and bass charts: no audio needed when the song has both
+  const woven = part === "rhythm" && ["guitar", "bass"].every((p) => ac.info.parts[p].includes("expert"));
+  return ac.info.hasAudio || woven || have.some((d) => DIFFS.indexOf(d) > DIFFS.indexOf(diff));
 }
 const partName = (p) => tr("ac.inst." + p);
 function renderGrid() {

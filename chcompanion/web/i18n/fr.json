@@ -41,7 +41,7 @@
  "ac.inst.bass": "Basse",
  "ac.inst.drums": "Batterie",
  "ac.inst.rhythm": "Guitare rythmique",
- "ac.inst.split": "Guitare rythmique (identique au solo, pour le coop)",
+ "ac.inst.split": "Guitare rythmique",
  "ac.output": "Enregistrer",
  "ac.output.copy": "Créer une copie",
  "ac.output.inplace": "Ajouter au morceau d’origine",

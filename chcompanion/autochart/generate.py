@@ -17,7 +17,7 @@ import numpy as np
 
 from .. import cancel as _cancel
 from . import beats as _beats
-from . import chartio, density, drums, features as F, grammar, hopo, hybridbass, pitched, reduce, starpower
+from . import chartio, density, drums, features as F, grammar, hopo, hybridbass, pitched, reduce, rhythm, starpower
 from .chartio import CHART_RESOLUTION, DIFFICULTIES, INSTRUMENTS, Chart, Note
 from .conventions import STYLES, convention, style_for
 from .separate import decode_audio
@@ -167,7 +167,8 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
     "guitar" or "other": path(s) or array}; instruments without a stem are separated from ``audio``
     (or from the sum of the stems). "other" is taken as the guitar only when there is no "guitar"; any
     further stems ("vocals", "piano") are not charted. progress(fraction, message). The result's ``rhythm`` attribute
-    holds {difficulty: notes} of a second guitar when ``split_guitar`` is set (the same notes as the lead).
+    holds {difficulty: notes} of a rhythm guitar when ``split_guitar`` is set and the lead guitar is charted: a
+    weave of lead and bass (rhythm.py; the bass is transcribed for it even when it is not asked for).
     """
     if style not in STYLES:
         raise ValueError(f"style must be one of {STYLES}")
@@ -190,6 +191,10 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
         if "other" in given and "guitar" not in given:
             given["guitar"] = given.pop("other")
         mix = _load(audio) if audio is not None else None
+        asked = tuple(instruments)
+        weave = split_guitar and "guitar" in asked
+        if weave and "bass" not in asked:
+            instruments = (*asked, "bass")
         missing = [i for i in instruments if i not in given]
         if missing:
             from .separate import separate
@@ -218,7 +223,7 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
             chart = Chart(CHART_RESOLUTION, tempos, [(0, grid.beats_per_bar, 4)])
         chart.rhythm = {}
 
-        expert, second = {}, None
+        expert = {}
         for i, inst in enumerate(instruments):
             step(0.78 + 0.16 * i / max(len(instruments), 1), f"Charting {inst}")
             if inst == "drums":
@@ -231,31 +236,36 @@ def generate(audio=None, stems: dict | None = None, instruments=INSTRUMENTS, sty
                     expert[inst] = (hits, hits, None)
                 else:
                     expert[inst] = pitched.transcribe_split(inst, given[inst], grid, style, params=shaping)
-                if inst == "guitar" and split_guitar:
-                    # both guitars are in the one stem, and neither a heuristic split nor a fine-tuned rhythm
-                    # model beat writing the transcription for both (GENERATOR_NOTES.md, "Rhythm guitar")
-                    second = expert[inst]
 
         step(0.95, "Making easier difficulties")
         notes_style = style_for("notes", style)
 
-        def all_levels(inst, split):
+        def all_levels(inst, split, levels=difficulties):
             notes, sustained = (_retime(p, chart.resolution) for p in split[:2])
             extra = split[2] and {**split[2], "frets": _retime(split[2]["frets"], chart.resolution)}
-            return build_levels(inst, notes, sustained, chart, style, difficulties, extra)
+            return build_levels(inst, notes, sustained, chart, style, levels, extra)
 
+        sources = {}                  # the finished Expert lead and bass the rhythm guitar is woven from
         for inst, split in expert.items():
-            notes, levels = all_levels(inst, split)
+            wanted = difficulties
+            if weave and inst in ("guitar", "bass"):
+                wanted = tuple(d for d in DIFFICULTIES if d in difficulties or d == "expert") \
+                    if inst in asked else ("expert",)
+            notes, levels = all_levels(inst, split, wanted)
             if not notes:
                 continue
+            sources[inst] = levels.get("expert", [])
+            if inst not in asked:
+                continue
+            levels = {d: n for d, n in levels.items() if d in difficulties}
             for diff, n in levels.items():
                 chart.parts[(inst, diff)] = n
             sp = add_star_power(notes, chart.resolution, notes_style, inst, chart)
             sp = grammar.clean_star_power(sp, notes)
             if sp:
                 chart.star_power[inst] = sp
-        if second:
-            chart.rhythm = all_levels("guitar", second)[1]
+        if weave and sources.get("guitar"):
+            chart.rhythm = rhythm.build(sources["guitar"], sources.get("bass", []), chart, difficulties, style)
 
         if sections and timeline is None:
             bar = 4 * chart.resolution

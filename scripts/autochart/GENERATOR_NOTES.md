@@ -4,8 +4,8 @@
 
 audio -> (Demucs stems, separate.py) -> beats.py (tempo map, downbeats) -> drums.py / pitched.py
 (Expert notes) -> reduce.py (Hard/Medium/Easy) -> chartio.py (.chart). `generate.py` is the entry point;
-With the optional lead + rhythm mode both guitar parts get the same
-notes (see "Rhythm guitar"; `guitarsplit.py` is the old heuristic, kept only as a baseline).
+The optional rhythm guitar is a weave of the lead and bass parts (`rhythm.py`, see "Rhythm guitar";
+`guitarsplit.py` is an old heuristic, kept only as a baseline).
 
 | part | model (models/) | numpy around it |
 |---|---|---|
@@ -442,9 +442,63 @@ the bass setting may not carry over; final was not run unshaped. Separation cost
 
 ## Rhythm guitar
 
+The rhythm part is a weave of the best parts of lead and bass (`rhythm.py`): one part, never both at once,
+switching with the song. It replaces "the lead again" (2.13.2 and before). The same code serves songs made
+from audio and library songs, which need no audio when they already have Expert lead and bass charts.
+
+### Evidence
+
+`rhythm_analysis.py` over 60 official Neversoft training songs with rhythm, lead and bass (Expert, 10407 bars):
+
+* Playing bars follow the lead (same onsets) 35%, the bass 16%, both (lead and bass coincide) 38%, neither
+  11%. Solos follow the bass most (44%); verses and choruses lean to the lead; outros, bridges and
+  pre-choruses are mostly "both".
+* A class lasts about 3 bars; it changes at 53% of section starts and 27% of other bar steps.
+* Rhythm notes per second .93 of the lead, 1.0 of the bass. Chords 33% of notes (31% two, 2.5% three),
+  sustains 12.5%, no open notes (open bass -> green 73%, green-red 10%).
+* Following the bass: same lane 41%, one lower 20%, two lower 14%, one higher 11%; a single bass note
+  becomes a chord 38% of the time.
+* "Own" bars: single-note lines 40%, held chords 27%, syncopated chords 11%, held notes 11%, strums 10%.
+
+### Design
+
+1. Bars from the time signatures; per bar the same measurements as the analysis (shared code). Without
+   sections (generated charts), phrase starts are where lead or bass change, at latest every 8 bars.
+2. Selector: multinomial logistic regression, lead / bass / own. A "both" bar trains as half lead, half
+   bass (it says nothing about which to prefer; either is right in validation). Every training row is used a
+   second time without its section label.
+3. Viterbi over the playing bars: switching costs `-log(p)` with p higher at section / phrase starts and
+   after rests; runs of at least 2 bars; a part with nothing to play is ruled out.
+4. Rendering:
+   * lead: as it is (opens -> green);
+   * bass: each bar moved 0 / -1 / -2 / +1 / +2 lanes (likely in the officials, near the hand's last
+     position, the same as the bar before if as good); power chords from the official shape map on
+     unhurried beat and 8th notes, longest first, up to the official rate;
+   * own (only where the lead is sparse or held): held chords, or one of the official strum patterns that
+     fits the onsets of lead and bass, on the lead's chords or the bass's root.
+5. Not overcharted: a bar above the official p90 NPS (7.15) is thinned to it (a lead solo to p75, 5.5), the
+   weakest positions first and never leaving a gap over a beat; p95 (8.35) is the ceiling.
+6. Where the source changes, the new part starts within two lanes of the old one (the run is moved on the
+   neck; grammar first, then this, which only changes lanes).
+7. Grammar with the hybrid sustain rules (no overlap, nothing inside a sustain, chords end together).
+   Hard / Medium / Easy come from the guitar reducer, as for the lead.
+
+### Fitting and checking (PC)
+
+    winkit\train_rhythm_weave.bat     # bars.jsonl + analysis.json -> rhythm_out\rhythm_weave.json
+    winkit\eval_rhythm.bat            # rhythm-test/dev/final: official input and audio input -> eval_*.json
+
+Copy the fitted `rhythm_weave.json` to `chcompanion/autochart/models/` to ship it. The shipped one is
+**hand-set** from the statistics above: it has not been fitted or measured on official charts yet. The
+baseline in the evaluation is the old behaviour (a copy of the lead). The official parts often are the
+lead, so the weave may score below that baseline on onset F; the class agreement and switch rate say how
+alike the weaving is.
+
+## Rhythm guitar: separating it from the audio (earlier attempt)
+
 Goal: a real PART RHYTHM for the lead + rhythm mode. Outcome: **no model is shipped.** With
-`split_guitar=True`, `generate()` now writes the guitar transcription for both parts (before: the
-heuristic split). The lead is the same notes as with the option off. Script: `train_rhythm.py`.
+`split_guitar=True`, `generate()` then wrote the guitar transcription for both parts (before: the
+heuristic split). Script: `train_rhythm.py`.
 
 ### Data
 

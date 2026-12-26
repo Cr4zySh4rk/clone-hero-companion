@@ -38,15 +38,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_data as G  # noqa: E402
 from chcompanion.autochart import chartio, service  # noqa: E402
 from chcompanion.autochart.chartio import DIFFICULTIES, OPEN  # noqa: E402
+# the per-bar measurements are the app's own, so that training and inference match
+from chcompanion.autochart.rhythm import (bar_edges, f1, features, match, position, root,  # noqa: E402,F401
+                                        section_label, solo_like)
 
 FOLLOW, MARGIN, TOL_BEATS = 0.7, 0.1, 1 / 16
 MIN_NOTES = 24
 CLASSES = ("follows_lead", "follows_bass", "both", "own", "rest")
 SPLITS = ("train", "dev", "final", "rhythm-test")
 LANE_NAMES = {0: "G", 1: "R", 2: "Y", 3: "B", 4: "O", OPEN: "P"}
-SECTIONS = (("solo", r"solo"), ("prechorus", r"pre[ -]?chorus"), ("chorus", r"chorus|refrain"),
-            ("verse", r"verse"), ("intro", r"intro"), ("outro", r"outro|ending|^end"),
-            ("bridge", r"bridge"), ("breakdown", r"break"), ("riff", r"riff|interlude|jam"))
 
 
 # ---------------------------------------------------------------- finding the songs
@@ -95,60 +95,12 @@ def load_song(folder) -> tuple:
 
 # ---------------------------------------------------------------- small pieces
 
-def section_label(name: str) -> str:
-    text = name.lower().replace("_", " ")
-    return next((label for label, pattern in SECTIONS if re.search(pattern, text)), "other")
-
-
-def bar_edges(chart, first: int, last: int) -> list:
-    """Bar start ticks (plus the end) covering first..last, from the time signatures."""
-    sigs = sorted(chart.timesigs) or [(0, 4, 4)]
-    if sigs[0][0] > 0:
-        sigs.insert(0, (0, 4, 4))
-    edges = []
-    for i, (t, num, den) in enumerate(sigs):
-        stop = sigs[i + 1][0] if i + 1 < len(sigs) else last + 1
-        step = max(1, chart.resolution * 4 * num // den)
-        x = t
-        while x < stop and x <= last:
-            edges.append((x, step))
-            x += step
-    starts = [x for x, _s in edges]
-    k = max(0, bisect.bisect_right(starts, first) - 1)
-    edges = edges[k:]
-    return [x for x, _s in edges] + [max(edges[-1][0] + edges[-1][1], last + 1)]
-
-
-def match(a: list, b: list, tol: float) -> list:
-    """One-to-one onset matching of two tick-sorted note lists: [(index in a, index in b)]."""
-    out, i, j = [], 0, 0
-    while i < len(a) and j < len(b):
-        d = a[i].tick - b[j].tick
-        if abs(d) <= tol:
-            out.append((i, j))
-            i, j = i + 1, j + 1
-        elif d < 0:
-            i += 1
-        else:
-            j += 1
-    return out
-
-
-def root(note) -> int:
-    """Lowest lane, open below green."""
-    return -1 if note.lanes[0] == OPEN else note.lanes[0]
-
-
 def shape(lanes: tuple) -> str:
     return "".join(LANE_NAMES[l] for l in lanes)
 
 
 def sign(x: int) -> int:
     return (x > 0) - (x < 0)
-
-
-def f1(matched: int, a: int, b: int) -> float:
-    return 2 * matched / (a + b) if a + b else 0.0
 
 
 def classify(n_rhythm: int, f_lead: float, f_bass: float, follow: float = FOLLOW, margin: float = MARGIN) -> str:
@@ -160,45 +112,6 @@ def classify(n_rhythm: int, f_lead: float, f_bass: float, follow: float = FOLLOW
             return "both"
         return "follows_lead" if f_lead > f_bass else "follows_bass"
     return "follows_lead" if lead else "follows_bass" if bass else "own"
-
-
-def position(tick: int, origin: int, res: int, tol: float) -> str:
-    for name, step in (("on_beat", res), ("on_8th", res / 2), ("on_16th", res / 4)):
-        d = (tick - origin) % step
-        if min(d, step - d) <= tol:
-            return name
-    return "off_grid"
-
-
-def features(notes: list, idx: list, seconds: float, origin: int, res: int, tol: float) -> dict:
-    """One part in one bar: ``idx`` are the indices of its notes there, ``notes`` the whole part."""
-    bar = [notes[i] for i in idx]
-    n = len(bar)
-    f = {"n": n, "nps": round(n / max(seconds, 1e-3), 3)}
-    share = lambda test: round(sum(map(test, bar)) / n, 3) if n else 0.0
-    f["chord"] = share(lambda x: len(x.lanes) > 1)
-    f["sustain"] = share(lambda x: x.length > 0)
-    f["open"] = share(lambda x: OPEN in x.lanes)
-    moves = [abs(root(notes[i]) - root(notes[i - 1])) for i in idx if i]
-    f["fret_move"] = round(sum(moves) / len(moves), 3) if moves else 0.0
-    lanes = {l for x in bar for l in x.lanes}
-    f["lanes"] = len(lanes)
-    frets = [l for l in lanes if l != OPEN]
-    f["span"] = max(frets) - min(frets) if frets else 0
-    gap = res / 4 + tol
-    fast = sum((i > 0 and notes[i].tick - notes[i - 1].tick <= gap)
-               or (i + 1 < len(notes) and notes[i + 1].tick - notes[i].tick <= gap) for i in idx)
-    f["fast_share"] = round(fast / n, 3) if n else 0.0
-    where = Counter(position(x.tick, origin, res, tol) for x in bar)
-    for k in ("on_beat", "on_8th", "on_16th"):
-        f[k] = round(where[k] / n, 3) if n else 0.0
-    run = best = 0
-    previous = None
-    for x in bar:
-        run = run + 1 if x.lanes == previous else 1
-        previous, best = x.lanes, max(best, run)
-    f["same_run"] = best
-    return f
 
 
 def own_pattern(f: dict) -> str:
@@ -260,7 +173,7 @@ def analyse(chart, lead: list, bass: list, rhythm: list, tol_beats: float = TOL_
             row.update({f"{p}_{key}": v for key, v in features(notes, idx[p], seconds, a, res, tol).items()})
         for p, inst in (("l", "guitar"), ("b", "bass")):
             row[f"{p}_sp"] = any(t < b and t + max(length, 1) > a for t, length in sp.get(inst, []))
-        row["l_solo_like"] = bool(row["l_nps"] >= 4 and row["l_chord"] <= 0.2 and row["l_lanes"] >= 4)
+        row["l_solo_like"] = solo_like(row)
         ri = idx["r"]
         hit = {}
         for p, name in (("l", "lead"), ("b", "bass")):

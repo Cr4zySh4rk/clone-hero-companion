@@ -221,10 +221,21 @@ class LibraryTests(AppCase):
         d = self.folder_song(mid=True)
         job = self.library_job(self.scan()["Band - Tune"], {"rhythm": ["expert", "easy"]}, "inplace")
         self.assertEqual(job.status, "done", job.error)
-        self.assertTrue(self.fake.calls[0]["split_guitar"])
+        self.assertEqual(self.fake.calls[0]["instruments"], ("bass",))     # the lead is there, the bass is not
         rhythm = service.read_rhythm((d / "notes.mid").read_bytes())
         self.assertEqual(sorted(rhythm), ["easy", "expert"])
         self.assertEqual(chartio.read_chart(d).parts[("guitar", "expert")], notes())
+        self.assertIn("diff_rhythm", chartio.read_song_ini(d))
+
+    def test_rhythm_is_woven_from_existing_charts_without_audio(self):
+        d = self.folder_song(audio=())
+        chartio.write_chart(d / "notes.chart", guitar_chart({("bass", "expert"): notes(lanes=(1,))}))
+        job = self.library_job(self.scan()["Band - Tune"], {"rhythm": ["expert", "easy"]}, "inplace")
+        self.assertEqual(job.status, "done", job.error)
+        self.assertEqual(self.fake.calls, [])
+        rhythm = service.read_rhythm((d / "notes.chart").read_bytes())
+        self.assertEqual(sorted(rhythm), ["easy", "expert"])
+        self.assertTrue(rhythm["expert"])
         self.assertIn("diff_rhythm", chartio.read_song_ini(d))
 
     def test_rhythm_merge_in_a_dot_chart_keeps_the_lead(self):

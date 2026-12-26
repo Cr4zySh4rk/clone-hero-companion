@@ -41,7 +41,7 @@
  "ac.inst.bass": "Bass",
  "ac.inst.drums": "Drums",
  "ac.inst.rhythm": "Rhythm guitar",
- "ac.inst.split": "Rhythm guitar (same as lead, for co-op)",
+ "ac.inst.split": "Rhythm guitar",
  "ac.output": "Save to",
  "ac.output.copy": "Make a copy",
  "ac.output.inplace": "Add to the original song",

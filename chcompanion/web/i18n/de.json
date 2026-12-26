@@ -41,7 +41,7 @@
  "ac.inst.bass": "Bass",
  "ac.inst.drums": "Schlagzeug",
  "ac.inst.rhythm": "Rhythmusgitarre",
- "ac.inst.split": "Rhythmusgitarre (wie Lead, für Koop)",
+ "ac.inst.split": "Rhythmusgitarre",
  "ac.output": "Speichern als",
  "ac.output.copy": "Kopie erstellen",
  "ac.output.inplace": "Zum Originalsong hinzufügen",
