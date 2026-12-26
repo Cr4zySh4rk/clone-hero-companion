@@ -21,7 +21,7 @@ from .. import cancel as _cancel
 from .. import youtube
 from ..align import chart_audio_files, ffmpeg_path
 from ..i18n import _, msg_of
-from ..jobs import Job, PRIO_USER
+from ..jobs import Job, PRIO_BATCH, PRIO_USER
 from ..libmgr import song_id
 from ..library import Song, strip_tags
 from ..midi import assemble, build_track, split_chunks
@@ -30,7 +30,8 @@ from ..paths import cache_dir, is_artefact_name
 from ..process import run as run_process
 from ..sources import itunes, links, spotify
 from ..sng import open_sng, write_sng
-from . import chartio, models
+from . import chartio, models, recipe as recipes
+from .recipe import CHARTER, art_url_ok
 
 log = logging.getLogger(__name__)
 
@@ -40,9 +41,7 @@ DIFFICULTIES = chartio.DIFFICULTIES
 SUFFIX = " (Auto-chart)"
 STYLE = "hybrid"        # the only charting style the app makes (conventions.py); requests cannot choose one
 MAX_PICKS = 25
-CHARTER = "Clone Hero Companion Auto-chart"
 MAX_UPLOAD = 500 * 1024 * 1024
-ART_HOSTS = (".scdn.co", ".spotifycdn.com", ".mzstatic.com", ".ytimg.com")
 # Expert notes per second above which the 0-6 intensity goes up by one.
 INTENSITY = {"guitar": (1.2, 2.0, 2.8, 3.8, 5.0, 6.5), "rhythm": (1.2, 2.0, 2.8, 3.8, 5.0, 6.5),
              "bass": (0.9, 1.5, 2.2, 3.0, 4.0, 5.5), "drums": (2.0, 3.0, 4.0, 5.0, 6.5, 8.0)}
@@ -120,11 +119,6 @@ def _embedded_art(src: Path, out: Path) -> None:
             out.unlink()
     except Exception as e:          # a cover is a nicety
         log.info("No cover art from %s: %s", src.name, e)
-
-
-def art_url_ok(url: str) -> bool:
-    u = urllib.parse.urlparse(url or "")
-    return u.scheme == "https" and bool(u.hostname) and u.hostname.endswith(ART_HOSTS)
 
 
 def _download_art(url: str, out: Path) -> None:
@@ -404,6 +398,11 @@ def _options(c, body: dict) -> tuple[dict, str, bool]:
         opts["videoId"] = video
     else:
         opts.update(artUrl=str(body.get("artUrl") or ""), duration=float(body.get("duration") or 0))
+        # kept in the recipe, so that another computer can fetch the same song again
+        if source == "search":
+            opts["trackId"] = str(body.get("id") or "")
+        else:
+            opts["url"] = recipes.song_link(str(body.get("url") or ""))
     return opts, f"{artist} - {title}", True
 
 
@@ -625,11 +624,16 @@ def run(c, job: Job, progress) -> str:
     o = job.options
     work = Path(tempfile.mkdtemp(prefix="chc-ac-", dir=cache_dir()))
     try:
+        if o.get("recipe"):
+            return _run_recipe(c, job, progress, work)
         if o.get("separates"):
             _ensure_model(progress, o.get("upgrade", False))
         if o["source"] == "library":
-            return _run_library(c, job, progress, work)
-        return _run_new(c, job, progress, work)
+            message, job.output = _run_library(c, o, progress, work)
+            return message
+        dest = _run_new(c, o, progress, work)
+        job.output = _index(c, dest)
+        return _("ac.done_new", name=dest.name)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -641,6 +645,15 @@ def _youtube_audio(c, o: dict, progress, work: Path) -> Path:
     if o["source"] == "youtube":            # exactly the video that was pasted
         progress(_("ac.step.downloading"))
         return Path(yt.download_audio(o["videoId"], str(work / "audio")))
+    if o.get("videoId"):                    # a recipe: the video used the first time, else search again
+        progress(_("ac.step.downloading"))
+        try:
+            return Path(yt.download_audio(o["videoId"], str(work / "audio")))
+        except _cancel.Cancelled:
+            raise
+        except Exception as e:
+            log.info("The video %s is not available, searching again: %s", o["videoId"], e)
+            progress(_("ac.step.youtube"))
     hit = yt.find_album_audio(o["artist"], o["title"], o["duration"]) if o.get("duration") else None
     if hit is None:
         length = {"song_length": str(int(o["duration"] * 1000))} if o.get("duration") else {}
@@ -649,12 +662,13 @@ def _youtube_audio(c, o: dict, progress, work: Path) -> Path:
     if hit is None:
         raise AutochartError(_("ac.err.no_youtube"))
     progress(_("ac.step.downloading"))
+    o["usedVideo"] = hit["id"]
     return Path(yt.download_audio(hit["id"], str(work / "audio")))
 
 
-def _run_new(c, job: Job, progress, work: Path) -> str:
+def _run_new(c, o: dict, progress, work: Path) -> Path:
+    """Make a new song folder; returns it."""
     from . import generate
-    o = job.options
     source = Path(o["path"]) if o["source"] == "file" else _youtube_audio(c, o, progress, work)
     if not source.is_file():
         raise AutochartError(_("ac.err.file_gone"))
@@ -696,12 +710,14 @@ def _run_new(c, job: Job, progress, work: Path) -> str:
         _write_ini(stage / "song.ini", {
             "name": o["title"], "artist": o["artist"], "album": o["album"], "charter": CHARTER,
             "song_length": int(length * 1000), **{f"diff_{i}": diffs[i] for i in INSTRUMENTS},
-            "pro_drums": "True", "delay": 0})
-        dest = _publish(stage, parent, f"{o['artist']} - {o['title']}")
+            "pro_drums": "True", "delay": 0, **_recipe_line(o.get("recipe") or recipes.for_new(o, o.get("usedVideo")))})
+        return _publish(stage, parent, f"{o['artist']} - {o['title']}")
     finally:
         shutil.rmtree(stage, ignore_errors=True)
-    job.output = _index(c, dest)
-    return _("ac.done_new", name=dest.name)
+
+
+def _recipe_line(made_how: dict | None) -> dict:
+    return {recipes.INI_KEY: recipes.dumps(made_how)} if made_how else {}
 
 
 def _copy_song(song: Song, stage: Path) -> None:
@@ -782,9 +798,23 @@ def _ini_updates(ini: dict, todo: dict, have: dict, new, rhythm, copy: bool) -> 
     return out
 
 
-def _run_library(c, job: Job, progress, work: Path) -> str:
+def _original_of(c, song: Song) -> dict:
+    """What identifies a chart before parts are added to it."""
+    lm = c.libmgr
+    return {"checksum": lm.chart_md5(song, compute=True) or "", "artist": song.artist, "name": song.name,
+            "charter": lm.charter_of(song), "album": strip_tags(song.meta.get("album", "")), "source": lm.source_of(song)}
+
+
+def _added(new, rhythm) -> dict:
+    out = {i: new.difficulties(i) for i in chartio.INSTRUMENTS if new.difficulties(i)}
+    if rhythm.difficulties("guitar"):
+        out["rhythm"] = rhythm.difficulties("guitar")
+    return out
+
+
+def _run_library(c, o: dict, progress, work: Path) -> tuple[str, str | None]:
+    """Add parts to a library song; returns (message, id of the song made or changed)."""
     from . import generate
-    o = job.options
     lm = c.libmgr
     song = lm.get(o["song"])
     if song is None or not song.path.exists():
@@ -802,7 +832,8 @@ def _run_library(c, job: Job, progress, work: Path) -> str:
     chart, have = _existing_parts(notes)
     todo = plan(have, o["cells"])
     if not todo:
-        return _("ac.done_nothing")
+        return _("ac.done_nothing"), None
+    original = _original_of(c, song)
     made = None
     charted = {i: t for i, t in todo.items() if t["audio"]}
     if charted:
@@ -820,7 +851,7 @@ def _run_library(c, job: Job, progress, work: Path) -> str:
             delay = 0.0
         separates = needs_separation(todo, _stem_roles(names))
         if separates:
-            _ensure_model(progress, job.options.get("upgrade", False))
+            _ensure_model(progress, o.get("upgrade", False))
         made = _generate(progress, separates, audio=[folder / n for n in names], stems=stems or None,
                          instruments=instruments, style=STYLE, difficulties=levels, split_guitar=split,
                          timeline=chart, delay=delay + chart.offset)
@@ -831,6 +862,7 @@ def _run_library(c, job: Job, progress, work: Path) -> str:
         raise AutochartError(_("ac.err.nothing"))
     _cancel.check()
     progress(_("ac.step.writing"))
+    line = _recipe_line(o.get("recipe") or recipes.for_library(original, _added(new, rhythm), o["output"]))
     if o["output"] == "copy":
         # next to the original; a song lying directly in the songs folder gets its copy inside that folder
         parent = song.path if song.path in c.library.roots else song.path.parent
@@ -840,24 +872,23 @@ def _run_library(c, job: Job, progress, work: Path) -> str:
             target = _notes_file(stage)
             updates = _ini_updates(chartio.read_song_ini(stage), todo, have, new, rhythm, copy=True)
             _merge_into(target, new, rhythm)
-            set_ini(stage / "song.ini", updates)
+            set_ini(stage / "song.ini", {**updates, **line})
             dest = _publish(stage, parent, song.path.stem if song.is_sng else song.path.name)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
-        job.output = _index(c, dest)
-        return _("ac.done_new", name=dest.name)
-    _in_place(c, song, folder, notes, todo, have, new, rhythm)
-    lm.refresh_song(song)
-    job.output = song_id(song)
-    return _("ac.done_inplace")
+        made_id = _index(c, dest)
+        return _("ac.done_new", name=dest.name), made_id
+    _in_place(c, song, folder, notes, todo, have, new, rhythm, line)
+    _index(c, song.path)        # the recipe in song.ini has to be read again
+    return _("ac.done_inplace"), song_id(song)
 
 
-def _in_place(c, song: Song, folder: Path, notes: Path, todo, have, new, rhythm) -> None:
+def _in_place(c, song: Song, folder: Path, notes: Path, todo, have, new, rhythm, line: dict) -> None:
     from .. import ingame
     lock = ingame._lock_for(song.key)          # not while another job is packing this song
     _cancel.acquire(lock)
     try:
-        updates = _ini_updates(chartio.read_song_ini(folder), todo, have, new, rhythm, copy=False)
+        updates = {**_ini_updates(chartio.read_song_ini(folder), todo, have, new, rhythm, copy=False), **line}
         if song.is_sng:
             # read the chart again under the lock: a lyrics job may have changed it while we were charting
             src = open_sng(str(song.path))
@@ -880,6 +911,130 @@ def _in_place(c, song: Song, folder: Path, notes: Path, todo, have, new, rhythm)
         lock.release()
     # ingame.resync rebuilds the chart from the backup when lyrics move: it has to keep the parts added here
     c.store.update_song(song.key, autochart_parts=True)
+
+
+# ================================================================ charting again from a recipe (cloud / friends)
+
+def recipe_job(c, row: dict, *, mark_fav: bool, process: bool, path: str = "") -> Job:
+    """The job that makes the auto-chart of a favourite / setlist row on this computer (not yet submitted). A job
+    already queued or running for the same recipe is returned instead. ``path``: the audio file, for a "file" one."""
+    made_how = recipes.of_row(row)
+    key = recipes.key(made_how)
+    for job in list(getattr(c.jobs, "jobs", {}).values()):
+        if job.options.get("recipe_key") == key and job.status in ("queued", "waiting", "running"):
+            if mark_fav:
+                job.options.update(mark_fav=True, fav_key=row.get("song_key"))
+            return job
+    opts = {"source": "sync", "recipe": made_how, "recipe_key": key, "separates": True, "mark_fav": mark_fav,
+            "fav_key": row.get("song_key"), "process": process, "path": path}
+    title = _("ac.job_title", name=f"{made_how['artist']} - {made_how['title']}")
+    return Job("autochart", title, options=opts, priority=PRIO_USER)
+
+
+def _local_recipe(c, made_how: dict) -> Song | None:
+    """A song here that was made by the same recipe."""
+    key = recipes.key(made_how)
+    for song in list(c.library.songs):
+        have = recipes.of_song(song)
+        if have and recipes.key(have) == key and song.path.exists():
+            return song
+    return None
+
+
+def _song_at(c, sid: str | None) -> Song:
+    song = c.libmgr.get(sid) if sid else None
+    if song is None:
+        raise AutochartError(_("ac.err.file_gone"))
+    return song
+
+
+def _run_recipe(c, job: Job, progress, work: Path) -> str:
+    o = job.options
+    c.library.scan()
+    c.libmgr._reindex()
+    song = _local_recipe(c, o["recipe"])
+    fresh = song is None
+    if fresh:
+        song = _from_recipe(c, job, progress, work, o["recipe"])
+    if o.get("mark_fav"):
+        _link_favourite(c, o.get("fav_key"), song)
+    job.output = song_id(song)
+    if not fresh:
+        return _("job.in_library", name=song.path.name)
+    if o.get("process") and not job.cancel.is_set():
+        c.queue_song(song, "full", PRIO_BATCH)
+    return _("ac.done_new", name=song.path.name)
+
+
+def _link_favourite(c, old_key: str | None, song: Song) -> None:
+    """The missing favourite is this song now."""
+    c.libmgr.set_fav([song], True)
+    if old_key:
+        c.libmgr.drop_missing_fav(old_key, song)
+        c.cloudsync.not_found.discard(old_key)
+        c.cloudsync.rekey(old_key, c.cloudsync.fav_key_of(song))
+
+
+def _from_recipe(c, job: Job, progress, work: Path, made_how: dict) -> Song:
+    step = Path(tempfile.mkdtemp(dir=work))
+    if made_how["kind"] == "library":
+        original = made_how["original"]
+        inner = recipes.clean(original["source"].get("autochart"))
+        song = _local_recipe(c, inner) if inner else _find_original(c, original)
+        fetched = song is None
+        if fetched:
+            song = _from_recipe(c, job, progress, work, inner) if inner else _download_original(c, job, progress, original)
+        # a chart the user already had is never changed: the parts go into a copy
+        o = {"source": "library", "song": song_id(song), "cells": made_how["cells"], "recipe": made_how,
+             "output": made_how["output"] if fetched else "copy", "upgrade": False}
+        _message, sid = _run_library(c, o, progress, step)
+        return _song_at(c, sid) if sid else song          # nothing to add: the chart has the parts already
+    o = {**made_how, "source": made_how["kind"], "recipe": made_how, "path": job.options.get("path") or ""}
+    if made_how["kind"] == "file" and not o["path"]:
+        raise AutochartError(_("ac.err.file_gone"))
+    _ensure_model(progress)
+    return _song_at(c, _index(c, _run_new(c, o, progress, step)))
+
+
+def _find_original(c, original: dict) -> Song | None:
+    songs = [s for s in c.library.songs if not recipes.of_song(s) and s.path.exists()]
+    row = {**original, "source": {k: v for k, v in original["source"].items() if k != "autochart"}}
+    return c.libmgr._match_in(row, songs)
+
+
+def _download_original(c, job: Job, progress, original: dict) -> Song:
+    """Install the chart the parts were added to, the way a missing favourite is installed."""
+    from ..cloud import resolve_candidates, resolve_favourite
+    from ..sources import fallback, install as inst
+    row = {k: original[k] for k in ("artist", "name", "charter", "checksum", "source")}
+    item = resolve_favourite(row)
+    if item is None:
+        raise AutochartError(_("ac.err.no_original"))
+    sub = c.settings()["download_subdir"]
+    root = c.library.roots[0] if c.library.roots else c.data_dir / "Songs"
+    paths = []
+    try:
+        paths, item = fallback.download_first_working(
+            item, lambda it: inst.install(it, root / sub if sub else root, progress=progress, cancel=job.cancel),
+            lambda tried: resolve_candidates(row, skip_urls=tried), progress)
+    except inst.AlreadyInstalled as e:
+        log.info("The original chart is installed already: %s", e)
+    c.library.scan()
+    c.libmgr._reindex()
+    new = [s for s in c.library.songs if any(str(s.path) == str(p) for p in paths)]
+    for s in new:       # remember where it came from, like any download
+        if item.get("source") == "encore":
+            c.store.update_song(s.key, src_encore_md5=item.get("md5"), src_url=item.get("downloadUrl"))
+        elif item.get("source") == "rhythmverse":
+            c.store.update_song(s.key, src_rv_id=item.get("id"), src_rv_url=item.get("pageUrl"),
+                                src_url=item.get("downloadUrl"))
+        c.libmgr.refresh_song(s)
+    song = c.libmgr._match_in(row, new) if new else _find_original(c, original)
+    if song is None and len(new) == 1:
+        song = new[0]
+    if song is None:
+        raise AutochartError(_("ac.err.no_original"))
+    return song
 
 
 def keep_added_parts(base: bytes, current: bytes, ini: dict | None = None) -> bytes:

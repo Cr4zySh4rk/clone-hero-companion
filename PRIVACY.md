@@ -6,7 +6,7 @@ Clone Hero Companion runs on your own computer. Signing in is optional; everythi
 
 ## What is stored when you sign in (Google or email code)
 - Your email address, and for Google sign-in your name and profile picture, used only to show who is signed in.
-- Your favourite songs (artist, title, charter, chart checksum and where the chart can be downloaded from).
+- Your favourite songs (artist, title, charter, chart checksum and where the chart can be downloaded from). For a song you auto-charted, how it was made is kept too (the search result or song link and video used, the instruments and difficulties), so your other computers can chart it again. Audio files, their names and their locations are never uploaded.
 - Your play history read from Clone Hero's `scorestats.json` after each song: song, instrument, difficulty, score, stars, accuracy, notes hit and streak, the time played, and your computer's name.
 - An optional CH Leaderboards account link. You sign in on CH Leaderboards' own page; the server verifies it with CH, stores your CH account id, username and public profile, and does not keep your CH session. Your CH password is never stored, and our servers never store your CH sign-in token. The CH session itself is kept on your computer, in the system's secure storage (Keychain on macOS, Windows data protection on Windows, the Secret Service keyring on Linux, or a private file only you can read if there is none), not on our servers, so that Clone Hero can be launched signed in to your account, like the official launcher. You can turn this off in Profile. Unlinking, signing out of Companion, or the session expiring signs it out and deletes it.
 - A career snapshot on your profile row (your totals, star and full combo counts; the public stats and ranks of your verified CH Leaderboards account are stored separately by the server), uploaded by the app so the Career page can show them. Only your own account can read it.
@@ -15,7 +15,7 @@ Clone Hero Companion runs on your own computer. Signing in is optional; everythi
 This data is stored in a Supabase database (hosted in the United States). Row-level security makes every row readable and writable only by the account that owns it, apart from the friends feature described next. It is used only to sync your favourites and stats between your own computers. It is never sold, shared, or used for advertising.
 
 ## Friends and sharing
-Sharing is off by default. If you turn on sharing, all your friends can see your favourites and setlists (every setlist, including ones you create later); turn it off and none of them can. Usernames are visible to people who search for them, together with your display name and picture; your email address is never shown to anyone. Either side can unfriend at any time, and switching sharing off hides everything again straight away.
+Sharing is off by default. If you turn on sharing, all your friends can see your favourites and setlists (every setlist, including ones you create later, and how any auto-charted song in them was made); turn it off and none of them can. Usernames are visible to people who search for them, together with your display name and picture; your email address is never shown to anyone. Either side can unfriend at any time, and switching sharing off hides everything again straight away.
 
 ## Other services the app talks to
 YouTube (through yt-dlp), lyrics providers, Chorus Encore, RhythmVerse and the public CH Leaderboards API, to find videos, lyrics, charts and public scores. Only search terms such as song titles are sent.

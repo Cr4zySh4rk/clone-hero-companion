@@ -14,6 +14,7 @@ from pathlib import Path
 import chcompanion
 
 from . import hwvideo, telemetry, terms, ytupdate
+from .autochart import recipe
 from . import DISPLAY_VERSION, PRODUCT_NAME, __version__, brand, youtube
 from .jobs import Job, PRIO_BATCH, PRIO_USER
 from .libmgr import find_game, launch_game, reveal, song_id
@@ -138,7 +139,8 @@ def handle(h, method: str, path: str, query: dict, body: dict) -> bool:
             # Run in Favourites: install the missing favourites first. Their download jobs add video, lyrics
             # and metadata themselves (process=True), so only the charts already here are queued below.
             if _missing_favs(c):
-                extra = {"installing": _install_cloud_favs(c, {"process": True})}
+                # Run never asks to download the auto-chart model: without it, auto-charts stay in the list
+                extra = {"installing": _install_cloud_favs(c, {"process": True, "noAutochart": _need_model() is not None})}
         for s in lm.songs(body.get("ids") or []):
             c.queue_song(s, kind, prio, **opts)
             n += 1
@@ -370,6 +372,13 @@ def handle(h, method: str, path: str, query: dict, body: dict) -> bool:
         return _json(h, {"removed": n}) or True
     if path == "/api/cloud/favorites/install" and method == "POST":
         return _json(h, _install_cloud_favs(c, body)) or True
+    if path == "/api/cloud/favorites/chart-file" and method == "POST":
+        from .autochart.service import AutochartError
+        from .cloud import CloudError
+        try:
+            return _json(h, _chart_from_file(c, body)) or True
+        except (AutochartError, CloudError) as e:
+            return _json(h, {"error": msg_of(e)}, 400) or True
 
     # ---------------------------------------------------------------- play statistics
     if path == "/api/stats" and method == "GET":
@@ -981,16 +990,35 @@ def _install_friend(c, body: dict) -> dict:
         elif r["song_key"] in fav_keys:
             have.append(s)
     n_have = len(rows) - len(todo)
-    if have:
-        c.libmgr.set_fav(have, True)
     if body.get("install", True) is False:
         todo = []
+    auto = [(r, recipe.state(r)) for r in todo]
+    auto = [(r, st) for r, st in auto if st]
+    todo = [r for r in todo if not recipe.state(r)]
+    chart = [r for r, st in auto if st == "recipe"]
+    if chart and not body.get("noAutochart"):
+        question = _need_model(body)          # asked before anything is changed
+        if question:
+            return question
+    else:
+        chart = []
+    if have:
+        c.libmgr.set_fav(have, True)
 
     by_key, missing, failed = _resolve_jobs(c, todo, process, fav_keys)
-    jobs = list(by_key.values())
+    if chart:           # auto-charts are made again here, from their recipes
+        from .autochart import service
+        same: dict = {}
+        for r in chart:
+            key = recipe.key(recipe.of_row(r))
+            if key not in same:
+                same[key] = service.recipe_job(c, r, mark_fav=r["song_key"] in fav_keys, process=process)
+            by_key[r["song_key"]] = same[key]
+    missing += [r["song_key"] for r, st in auto if st == "old"]
+    jobs = list({j.id: j for j in by_key.values()}.values())
 
     def jobs_of(prows):
-        return [by_key[r["song_key"]] for r in prows if r["song_key"] in by_key]
+        return list({by_key[r["song_key"]].id: by_key[r["song_key"]] for r in prows if r["song_key"] in by_key}.values())
     if len(plans) == 1 and len(jobs_of(plans[0][1])) == len(jobs):      # one setlist owns every download
         name, prows, append = plans[0]
         c.queue_friend_setlist(name, list(prows), jobs_of(prows), append=append)
@@ -1000,6 +1028,7 @@ def _install_friend(c, body: dict) -> dict:
         c.submit_friend_jobs(jobs)
     names = [p[0] for p in plans]
     return {"queued": len(jobs), "alreadyHave": n_have, "notFound": missing, "failed": failed,
+            "needFile": sum(st == "file" for _r, st in auto),
             "setlist": names[0] if names else None, "setlists": names}
 
 
@@ -1010,7 +1039,13 @@ def _missing_favs(c) -> list[dict]:
     have_k = {r["song_key"] for r in rows}
     have_c = {(r.get("checksum") or "").upper() for r in rows} - {""}
     have_i = {norm_key(f"{r.get('artist', '')} - {r.get('name', '')}") + "|" + norm_key(r.get("charter") or "") for r in rows}
+    have_r = {recipe.key(m) for m in map(recipe.of_row, rows) if m}
     for r in c.libmgr.missing_favs():
+        made_how = recipe.of_row(r)
+        if made_how:        # the same song can have several auto-charts: only the recipe tells them apart
+            if recipe.key(made_how) not in have_r and r["song_key"] not in have_k:
+                rows.append(r)
+            continue
         ident = norm_key(f"{r['artist']} - {r['name']}") + "|" + norm_key(r.get("charter") or "")
         if r["song_key"] in have_k or (r.get("checksum") or "").upper() in have_c or (ident in have_i and not r.get("unknown")):
             continue
@@ -1046,13 +1081,13 @@ def fav_counts(c, missing: list[dict] | None = None) -> dict:
         if not lm.is_fav(s, sets):
             continue
         md5, charter = lm.chart_md5(s), lm.charter_of(s)
-        ident = lm.legacy_key(s) if norm_key(charter) else None
+        ident = lm.legacy_key(s) if norm_key(charter) and not recipe.of_song(s) else None
         disk.append(add(["m:" + md5 if md5 else None, "i:" + ident if ident else None, "p:" + lm.chart_pid(s)]))
     other = []
     for r in rows:
         chk = (r.get("checksum") or "").upper()
         ident = norm_key(f"{r.get('artist', '')} - {r.get('name', '')}") + "|" + norm_key(r.get("charter") or "")
-        has_i = bool(norm_key(r.get("charter") or "")) and not r.get("unknown")
+        has_i = bool(norm_key(r.get("charter") or "")) and not r.get("unknown") and not recipe.of_row(r)
         other.append(add(["m:" + chk if chk else None, "i:" + ident if has_i else None, "k:" + r["song_key"]]))
     on_disk = {find(t) for t in disk}
     everything = on_disk | {find(t) for t in other}
@@ -1061,8 +1096,9 @@ def fav_counts(c, missing: list[dict] | None = None) -> dict:
 
 def _cloud_fav(r: dict, c) -> dict:
     nf = c.cloudsync.not_found
+    auto = recipe.state(r)
     return {"key": r["song_key"], "artist": r.get("artist"), "name": r.get("name"), "charter": r.get("charter"),
-            "album": r.get("album"), "checksum": r.get("checksum"), "notFound": r["song_key"] in nf, "addedAt": r.get("added_at"), "unknown": bool(r.get("unknown"))}
+            "album": r.get("album"), "checksum": r.get("checksum"), "notFound": not auto and r["song_key"] in nf, "auto": auto, "addedAt": r.get("added_at"), "unknown": bool(r.get("unknown"))}
 
 
 def _install_cloud_favs(c, body: dict) -> dict:
@@ -1080,16 +1116,25 @@ def _install_cloud_favs(c, body: dict) -> dict:
             return r, False
 
     queued, missing, failed, have, todo = 0, [], 0, 0, []
+    auto, absent = [], []
+    for r in rows:          # ask about the model before anything is changed
+        if recipe.state(r) == "recipe" and c.libmgr.find_present_chart(r) is None:
+            absent.append(r)
+    if absent and not body.get("noAutochart"):
+        question = _need_model(body)
+        if question:
+            return question
     for r in rows:          # already here (same artist, title, charter, even under another md5): adopt, never reinstall
         s = c.libmgr.find_present_chart(r)
         if s is None:
-            todo.append(r)
+            (auto if recipe.state(r) else todo).append(r)
             continue
         if not c.libmgr.adopt_fav(r["song_key"], s):        # a cloud-only row: no stored record to merge
             c.libmgr.set_fav([s], True)
             rk = getattr(c.cloudsync, "rekey", None)
             if rk:
-                rk(r["song_key"], c.libmgr.chart_key(s, compute=True))
+                made_how = recipe.of_song(s)
+                rk(r["song_key"], recipe.key(made_how) if made_how else c.libmgr.chart_key(s, compute=True))
         have += 1
     rows = todo
     with ThreadPoolExecutor(4) as ex:
@@ -1107,7 +1152,50 @@ def _install_cloud_favs(c, body: dict) -> dict:
                                            "fav_row": {k: r.get(k) for k in ("artist", "name", "charter", "checksum", "source")}},
                                   priority=PRIO_USER))
                 queued += 1
+    # auto-charts are made again from their recipes; file ones wait for the user to choose the file
+    if not body.get("noAutochart"):
+        from .autochart import service
+        for r in auto:
+            if recipe.state(r) == "recipe":
+                _submit_once(c, service.recipe_job(c, r, mark_fav=True, process=process))
+                queued += 1
     return {"queued": queued, "notFound": missing, "failed": failed, "alreadyHave": have}
+
+
+def _need_model(body: dict | None = None) -> dict | None:
+    """The question to ask before auto-charting on a computer that has no separation model yet."""
+    from .autochart import models
+    if models.available() is None and not (body or {}).get("downloadModel"):
+        return {"needModel": True, "size": models.current().size}
+    return None
+
+
+def _submit_once(c, job: Job):
+    if job.id not in getattr(c.jobs, "jobs", {}):
+        c.jobs.submit(job)
+
+
+def _chart_from_file(c, body: dict) -> dict:
+    """An auto-chart made from an audio file elsewhere: chart the file the user chose, with the recorded parts.
+    body: key, path, friend? (a row of a friend's shared lists; else one of my missing favourites), downloadModel."""
+    from .autochart import service
+    friend = body.get("friend")
+    if friend:
+        data = c.friends.friend_lists(friend)
+        rows = data["favorites"] + [r for x in data["setlists"] for r in x["items"]]
+    else:
+        rows = _missing_favs(c)
+    row = next((r for r in rows if r["song_key"] == body.get("key")), None)
+    if row is None or recipe.state(row) != "file":
+        raise service.AutochartError(_("api.not_found"))
+    path = service._audio_info(str(body.get("path") or ""))["path"]
+    question = _need_model(body)
+    if question:
+        return question
+    job = service.recipe_job(c, row, mark_fav=not friend, path=path,
+                             process=bool(body.get("process", c.settings()["auto_process_downloads"])))
+    _submit_once(c, job)
+    return {"queued": 1}
 
 
 PROFILE_MAX_AGE_S = 30          # the Profile shows the CH Leaderboards account at most this stale

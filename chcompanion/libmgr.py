@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import favmatch, favrecover, setlists
+from .autochart import recipe
 from .i18n import _, msg_of
 from .library import Library, Song, norm_key, strip_tags
 from .paths import cache_dir, config_dir
@@ -318,6 +319,13 @@ class LibraryManager:
         for out, k in (("encore_md5", "src_encore_md5"), ("url", "src_url"), ("rv_id", "src_rv_id"), ("rv_url", "src_rv_url")):
             if per.get(k):
                 src[out] = per[k]
+        # an auto-chart carries how it was made. A new one was never downloaded: what the store has under the same
+        # artist and title belongs to another chart.
+        made_how = recipe.of_song(s)
+        if made_how:
+            return {**(src if made_how["kind"] == "library" else {}), "autochart": made_how}
+        if strip_tags(s.meta.get("charter", "") or s.meta.get("frets", "")) == recipe.CHARTER:
+            return {}
         return src
 
     def _fav_meta(self, s: Song) -> dict:
@@ -521,15 +529,25 @@ class LibraryManager:
 
     def _match_in(self, row: dict, songs: list[Song]) -> Song | None:
         src = row.get("source") or {}
-        md5s = {(m or "").upper() for m in (row.get("md5"), row.get("checksum"), src.get("encore_md5"))} - {""}
+        made_how = recipe.of_row(row)
+        # with a recipe, a recorded download is the chart the parts were added to, not this one
+        md5s = {(m or "").upper() for m in (row.get("md5"), row.get("checksum"),
+                                            None if made_how else src.get("encore_md5"))} - {""}
         if md5s:
             for s in songs:
                 if self.chart_md5(s) in md5s:
                     return s
+        if made_how:        # otherwise only a song made the same way will do
+            want = recipe.key(made_how)
+            same = [s for s in songs if (have := recipe.of_song(s)) and recipe.key(have) == want]
+            sets = self._fav_sets()
+            return min(same, key=lambda s: (not self.is_fav(s, sets), str(s.path))) if same else None
         want_a, want_n, want_c = favmatch.artist_key(row.get("artist") or ""), row.get("name") or "", row.get("charter") or ""
         if not want_a or not want_n:
             return None
         has_c = bool(favmatch.fold(want_c))
+        if not recipe.is_auto_charter(want_c):      # an ordinary favourite is never an auto-charted copy of it
+            songs = [s for s in songs if not recipe.is_auto_charter(self.charter_of(s))]
         want_bad, sets, hits = favmatch.is_bad(want_n), self._fav_sets(), []
         for s in songs:
             if favmatch.artist_key(s.artist) != want_a:

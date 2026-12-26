@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import favmatch
+from .autochart import recipe
 from .library import norm_key, strip_tags
 from .net import urlopen
 from .i18n import _
@@ -36,6 +37,7 @@ PUBLISHABLE_KEY = "sb_publishable_MrDFLihLJ8El-VQ3WvfhEQ_BArBKEWx"
 REFRESH_MARGIN_S = 60
 PLAY_BATCH = 200
 DEBOUNCE_S = 3.0
+FAV_COLUMNS = ("song_key", "checksum", "artist", "name", "charter", "album", "source")
 
 
 class CloudError(Exception):
@@ -330,8 +332,10 @@ class CloudSync:
             return list(self.lm.by_id.values())
 
     def fav_key_of(self, s) -> str:
-        """Cloud song_key of one chart: its checksum when known, else artist-name|charter|relative path."""
-        return self.lm.chart_key(s)
+        """Cloud song_key of one chart: its checksum when known, else artist-name|charter|relative path. An
+        auto-chart is keyed by its recipe: charted again elsewhere it has another checksum but is the same one."""
+        made_how = recipe.of_song(s)
+        return recipe.key(made_how) if made_how else self.lm.chart_key(s)
 
     @staticmethod
     def is_legacy_key(k: str) -> bool:
@@ -373,7 +377,9 @@ class CloudSync:
         """Favourites in the store whose chart is not on this machine (trashed, moved away), as cloud rows."""
         out = {}
         for r in self.lm.missing_favs():
-            out.setdefault(r["song_key"], r)
+            made_how = recipe.of_row(r)
+            k = recipe.key(made_how) if made_how else r["song_key"]
+            out.setdefault(k, {**r, "song_key": k, "store_key": r["song_key"]})
         return out
 
     # ------------------------------------------------------------ favourites: change hook
@@ -498,7 +504,7 @@ class CloudSync:
                 targets = [keyed[aliases[k]]]
             if not targets and chk and chk in by_sum:
                 targets = [by_sum[chk]]
-            if not targets:
+            if not targets and not recipe.of_row(r):
                 lk = k if self.is_legacy_key(k) else song_key(r.get("artist") or "", r.get("name") or "", r.get("charter") or "")
                 cands = by_legacy.get(lk, [])
                 if self.is_legacy_key(k):
@@ -537,7 +543,7 @@ class CloudSync:
             if self.is_legacy_key(k):
                 continue
             if k in synced_before and k not in remote:
-                dropped.append(k)       # it was in the cloud at the last sync and is gone now: removed on another machine
+                dropped.append(r["store_key"])      # it was in the cloud at the last sync and is gone now: removed on another machine
             else:
                 local.setdefault(k, r)
         if dropped:
@@ -545,8 +551,10 @@ class CloudSync:
 
         def newer_source(k, r):
             have = (remote.get(k) or {}).get("source") or {}
-            return any(v and have.get(sk) != v for sk, v in (r.get("source") or {}).items())
-        up = [r for k, r in local.items()
+            # a recipe is written once: two computers' copies of it (app version, video) must not take turns
+            return any(v and have.get(sk) != v and not (sk == "autochart" and have.get(sk))
+                       for sk, v in (r.get("source") or {}).items())
+        up = [{col: r.get(col) for col in FAV_COLUMNS} for k, r in local.items()
               if k not in remote or (r["checksum"] and not remote[k].get("checksum")) or newer_source(k, r)]
         if up:
             c.rest("POST", "favorites", {"on_conflict": "user_id,song_key"}, up,
@@ -804,7 +812,9 @@ def source_order(row: dict) -> list[str]:
 def resolve_favourite(row: dict, encore_search=None, rv_search=None) -> dict | None:
     """Resolve a favourite to an installable chart: recorded source first, then Chorus Encore, then
     RhythmVerse. None when no source has it by the same charter. Raises only when nothing matched and a
-    lookup failed (so 'not found' is never claimed after an outage)."""
+    lookup failed (so 'not found' is never claimed after an outage). An auto-chart is on neither: None."""
+    if recipe.state(row):
+        return None
     errors = []
     for name in source_order(row):
         try:
@@ -849,6 +859,8 @@ def resolve_candidates(row: dict, encore_search=None, rv_search=None, skip_urls=
     (unless in skip_urls, e.g. it just 404ed), then the best Chorus Encore chart, the best RhythmVerse chart,
     then the remaining matches of either. Items whose downloadUrl is in skip_urls are left out. Raises only
     when nothing was found and a lookup failed."""
+    if recipe.state(row):
+        return []
     from .sources import hosts
     skip = {hosts.normalize_url(u) for u in skip_urls if u}
     enc, rvs, errors = [], [], []

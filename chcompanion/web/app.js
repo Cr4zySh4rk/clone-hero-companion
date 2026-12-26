@@ -1053,6 +1053,29 @@ async function loadCloud() {
   renderCloudFavs();
   return cloud.status;
 }
+/* Auto-charts from the cloud are charted again here; the first one needs the separation model. */
+async function askModel(path, body, skipIfNot = true) {
+  let r = await api(path, body);
+  if (r.needModel) {
+    const ok = await ask({ title: tr("ac.model_title", { mb: Math.round(r.size / 1e6) }), text: tr("ac.model_text"), ok: tr("ac.model_ok") });
+    if (!ok && !skipIfNot) return null;
+    r = await api(path, { ...body, [ok ? "downloadModel" : "noAutochart"]: true });
+  }
+  return r;
+}
+async function chartFile(body) {
+  const file = await window.CHC.pickAudio();
+  if (!file) return false;
+  if (!(await askModel("/api/cloud/favorites/chart-file", { ...body, path: file.path }, false))) return false;
+  toast(tr("toast.queued_one"));
+  pollJobs(true);
+  return true;
+}
+function cloudFavButton(i) {
+  if (i.auto === "file") return `<button data-file="${esc(i.key)}">${esc(tr("ac.choose"))}</button>`;
+  if (i.auto === "old") return `<button data-ac="${esc(i.key)}">${esc(tr("cloud.auto_open"))}</button>`;
+  return `<button data-k="${esc(i.key)}"${i.unknown ? " disabled" : ""}>${esc(tr("cloud.install"))}</button>`;
+}
 function renderCloudFavs() {
   const box = $("#cloudFavs"), items = cloud.favs;
   box.hidden = !(st.filter === "fav" && currentView === "library" && items.length);
@@ -1062,19 +1085,28 @@ function renderCloudFavs() {
       <label class="inline"><input type="checkbox" id="cfProcess" checked> <span>${esc(tr("charts.then_process"))}</span></label>
       <button class="primary" id="cfAll">${esc(tr("cloud.install_all"))}</button></header>
     <div class="cfgrid">${items.map((i) => `<div class="cf"><div><b>${esc(i.name)}</b><span>${esc(i.artist)}${i.artist && i.charter ? " · " : ""}${i.charter ? esc(i.charter) : ""}</span>
-        ${i.notFound ? `<em>${esc(tr("cloud.not_found_online"))}</em>` : ""}${i.unknown ? `<em>${esc(tr("cloud.no_details"))}</em>` : ""}</div>
-        <div class="cfbtns"><button data-k="${esc(i.key)}"${i.unknown ? " disabled" : ""}>${esc(tr("cloud.install"))}</button>${i.unknown ? `<button class="rm" data-rm="${esc(i.key)}">${esc(tr("cloud.remove"))}</button>` : ""}</div></div>`).join("")}</div>
+        ${i.auto ? `<em class="info">${esc(tr("cloud.auto_" + i.auto))}</em>` : ""}${i.notFound ? `<em>${esc(tr("cloud.not_found_online"))}</em>` : ""}${i.unknown ? `<em>${esc(tr("cloud.no_details"))}</em>` : ""}</div>
+        <div class="cfbtns">${cloudFavButton(i)}${i.unknown ? `<button class="rm" data-rm="${esc(i.key)}">${esc(tr("cloud.remove"))}</button>` : ""}</div></div>`).join("")}</div>
     ${missing ? `<span class="hint">${esc(tr("cloud.missing_note", { count: missing }))}</span>` : ""}`;
   const go = async (keys, btn) => {
     btn.disabled = true;
     try {
-      const r = await api("/api/cloud/favorites/install", { keys, process: $("#cfProcess").checked });
+      const r = await askModel("/api/cloud/favorites/install", { keys, process: $("#cfProcess").checked });
       toast(tr("toast.downloading", { count: r.queued }) + (r.notFound.length ? " · " + tr("toast.not_found_online", { count: r.notFound.length }) : "") + (r.failed ? " · " + tr("cloud.lookup_failed", { count: r.failed }) : ""), 5000);
       pollJobs(true); await loadCloud();
     } catch (e) { toast(e.message, 4500); }
     btn.disabled = false;
   };
   $("#cfAll").onclick = (e) => go([], e.target);
+  $$("#cloudFavs .cf button[data-file]").forEach((b) => b.onclick = async () => {
+    b.disabled = true;
+    try { await chartFile({ key: b.dataset.file, process: $("#cfProcess").checked }); } catch (e) { toast(e.message, 5000); }
+    b.disabled = false;
+  });
+  $$("#cloudFavs .cf button[data-ac]").forEach((b) => b.onclick = () => {
+    const i = items.find((x) => x.key === b.dataset.ac);
+    window.CHC.autochartSearch(`${i.artist} ${i.name}`.trim());
+  });
   $$("#cloudFavs .cf button[data-k]").forEach((b) => b.onclick = () => go([b.dataset.k], b));
   $$("#cloudFavs .cf button[data-rm]").forEach((b) => b.onclick = async () => {
     b.disabled = true;
@@ -1232,7 +1264,8 @@ async function renderFriendPage() {
         <button data-do="favs"${ro || !items.length ? " disabled" : ""}>${esc(tr("friends.add_favs"))}</button></div>
       ${items.map((x) => `<div class="fr-song" data-q="${esc((x.name + " " + x.artist + " " + x.charter).toLowerCase())}"><input type="checkbox" class="frSel" data-key="${esc(x.song_key)}" aria-label="${esc(x.name)}"><div class="t"><b>${esc(x.name)}</b><span>${esc(x.artist)}${x.artist && x.charter ? " · " : ""}${esc(x.charter)}</span></div>
         <span class="${x.present ? "have" : "miss"}">${esc(tr(x.present ? "friends.in_library" : "friends.not_installed"))}</span>
-        <button data-dl="${esc(x.song_key)}"${x.present || ro ? " disabled" : ""}>${esc(tr("friends.song_download"))}</button></div>`).join("")}</details>`;
+        ${x.auto === "file" && !x.present ? `<button data-file="${esc(x.song_key)}" title="${esc(tr("cloud.auto_file"))}"${dis}>${esc(tr("ac.choose"))}</button>`
+          : `<button data-dl="${esc(x.song_key)}"${x.present || ro ? " disabled" : ""}>${esc(tr("friends.song_download"))}</button>`}</div>`).join("")}</details>`;
   };
   const cards = (d.favorites.length ? list("fav", tr("friends.fav_title"), d.favorites) : "") +
     d.setlists.map((s, i) => list("sl:" + i, s.name, s.items)).join("");
@@ -1276,12 +1309,13 @@ async function renderFriendPage() {
   const go = async (spec, extra, btn, clearSel) => {
     $$("#friendsBody button").forEach((b) => { b.dataset.was = b.disabled ? "1" : ""; b.disabled = true; });
     try {
-      const r = await api("/api/friends/install", { friend: fr.page, list: spec, process: proc(), ...extra });
+      const r = await askModel("/api/friends/install", { friend: fr.page, list: spec, process: proc(), ...extra });
       let m = r.queued ? tr("toast.downloading", { count: r.queued }) : "";
       if ((r.setlists || []).length > 1) m += (m ? " · " : "") + tr("friends.setlists_queued", { count: r.setlists.length });
       else if (r.setlist) m += (m ? " · " : "") + tr("friends.setlist_queued", { name: r.setlist });
       if (r.notFound.length) m += (m ? " · " : "") + tr("toast.not_found_online", { count: r.notFound.length });
       if (r.failed) m += (m ? " · " : "") + tr("cloud.lookup_failed", { count: r.failed });
+      if (r.needFile) m += (m ? " · " : "") + tr("friends.need_file", { count: r.needFile });
       const jobs = r.queued || r.setlist;
       toast((m || tr("friends.nothing_to_do")) + (jobs ? " · " + tr("friends.view_jobs") : ""), 6000, jobs ? () => show("jobs") : null);
       if (jobs) { fr.watch = true; fr.watchBusy = true; }
@@ -1307,6 +1341,12 @@ async function renderFriendPage() {
       go(spec, { setlist: title, favourite: false }, b);
     });
     $$("[data-dl]", card).forEach((b) => b.onclick = () => go(spec, { keys: [b.dataset.dl] }, b));
+    $$("[data-file]", card).forEach((b) => b.onclick = async () => {
+      b.disabled = true;
+      try { if (await chartFile({ key: b.dataset.file, friend: fr.page, process: proc() })) { fr.watch = true; fr.watchBusy = true; } }
+      catch (e) { toast(e.message, 5000); }
+      b.disabled = false;
+    });
   });
   $$("#frSelBar [data-sel]").forEach((b) => b.onclick = async () => {
     const keys = [...fr.sel], act = b.dataset.sel, all = { kind: "all" };

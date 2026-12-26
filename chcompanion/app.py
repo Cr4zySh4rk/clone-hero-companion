@@ -651,7 +651,7 @@ class Companion:
     def submit_friend_jobs(self, jobs: list[Job]):
         """Submit each job once, however many setlists wait for it."""
         for j in jobs:
-            if j.id not in self._fsl_submitted:
+            if j.id not in self._fsl_submitted and j.id not in getattr(self.jobs, "jobs", {}):
                 self._fsl_submitted.add(j.id)
                 self.jobs.submit(j)
 

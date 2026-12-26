@@ -392,7 +392,7 @@ async function finished(j) {
   if (j.status === "failed") return toast(`${j.title}: ${j.error}`, 9000, () => show("autochart"));
   if (j.status !== "done" || !j.output) return;
   toast(`${j.result} · ${tr("ac.open")}`, 9000, () => openSong(j.output));
-  if (j.source === "library" || j.source === "search" || $("#dlg").open) return;      // the button in the list stays
+  if (["library", "search", "sync"].includes(j.source) || $("#dlg").open) return;      // the button in the list stays
   if (await ask({ title: tr("ac.media_title"), text: tr("ac.media_text", { name: j.title }), ok: tr("ac.add_media") })) addMedia(j.output);
 }
 function jobs(snap) {
@@ -404,6 +404,31 @@ function jobs(snap) {
   renderJobList();
   trackCards();
 }
+
+/* used by the favourites and friends lists: auto-charts made on another computer */
+window.CHC.autochartSearch = (term) => {
+  show("autochart"); showSource("search");
+  $("#acQuery").value = term; search();
+};
+window.CHC.pickAudio = async () => {          // the chosen file's {path, ...}, or null
+  const d = await api("/api/autochart/pick", {});
+  if (d.native) return d.path ? d : null;
+  return new Promise((resolve, reject) => {
+    const input = Object.assign(document.createElement("input"), { type: "file", accept: EXTS });
+    input.oncancel = () => resolve(null);
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) return resolve(null);
+      try {
+        const r = await fetch(`/api/autochart/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+        const up = await r.json();
+        if (!r.ok) throw new Error(up.message || up.error);
+        resolve(up);
+      } catch (e) { reject(e); }
+    };
+    input.click();
+  });
+};
 
 addPage("autochart", {
   show() { if (ac.src === "library") loadSongs(); panels(); },

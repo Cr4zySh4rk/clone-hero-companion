@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from . import favmatch
+from .autochart import recipe
 from .cloud import CloudError
 from .i18n import _
 
@@ -380,9 +381,12 @@ class Friends:
 
         def find(row: dict):
             src = row.get("source") or {}
-            for m in (row.get("checksum"), row.get("md5"), src.get("encore_md5")):
+            made_how = recipe.of_row(row)
+            for m in (row.get("checksum"), row.get("md5"), None if made_how else src.get("encore_md5")):
                 if m and m.upper() in by_md5:
                     return by_md5[m.upper()]
+            if made_how:
+                return lm._match_in(row, songs)
             a = favmatch.artist_key(row.get("artist") or "")
             if not a:
                 return None
@@ -396,5 +400,6 @@ class Friends:
         out = []
         for r in rows:
             s = find(r)
-            out.append({**r, "present": s is not None, "id": song_id(s) if s is not None else None})
+            out.append({**r, "present": s is not None, "id": song_id(s) if s is not None else None,
+                        "auto": recipe.state(r)})
         return out
