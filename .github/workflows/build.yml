@@ -20,6 +20,10 @@ on:
         description: "Build the beta app (installers as workflow artifacts, no release)"
         type: boolean
         default: false
+      mac_runner:
+        description: "macOS runner label (e.g. macos-14 when macos-15 runners are unavailable); the app is universal2 either way"
+        type: string
+        default: "macos-15"
 
 permissions:
   contents: write
@@ -59,7 +63,7 @@ jobs:
   macos:
     needs: [test, release]
     if: ${{ !cancelled() && needs.test.result == 'success' }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac_runner || 'macos-15' }}
     env:
       PY: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12
     steps:
