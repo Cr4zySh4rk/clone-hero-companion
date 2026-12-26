@@ -1,0 +1,170 @@
+"""The hybrid style: Harmonix charting with Neversoft sustains, and the rules that keep it clean."""
+from unittest import mock
+
+import numpy as np
+import pytest
+
+from chcompanion.autochart import beats, conventions, generate, grammar, hybridbass, pitched, service
+from chcompanion.autochart.chartio import OPEN, Chart, Note
+from chcompanion.autochart.conventions import SUSTAIN_KEYS, convention, style_for
+
+RES = 192
+BEAT = RES
+GAP = RES // 8
+
+
+def test_resolver():
+    assert style_for("notes", "hybrid") == "harmonix"
+    assert style_for("sustain", "hybrid") == "neversoft"
+    for style in ("harmonix", "neversoft"):
+        assert style_for("notes", style) == style_for("sustain", style) == style
+    with pytest.raises(ValueError):
+        style_for("drums", "hybrid")
+    assert generate.STYLES == service.STYLES == conventions.STYLES == ("harmonix", "neversoft", "hybrid")
+
+
+@pytest.mark.parametrize("instrument", ("guitar", "bass", "drums"))
+def test_hybrid_conventions_are_harmonix_but_for_sustains(instrument):
+    hybrid, rock, hero = (convention(s, instrument) for s in ("hybrid", "harmonix", "neversoft"))
+    assert set(hybrid) == set(rock)
+    for key, value in hybrid.items():
+        assert value == (hero if key in SUSTAIN_KEYS else rock)[key], key
+
+
+# ---------------------------------------------------------------- grammar
+
+def clean(notes, style="hybrid", instrument="guitar", difficulty="expert"):
+    out = grammar.clean(notes, instrument, difficulty, style, RES)
+    assert not grammar.violations(out, instrument, difficulty, style, RES)
+    return out
+
+
+def test_a_sustain_ends_before_the_next_note_on_any_lane():
+    notes = [Note(0, 3 * BEAT, (0,)), Note(2 * BEAT, 0, (3,))]
+    found = grammar.violations(notes, "guitar", "expert", "hybrid", RES)
+    assert found["sustain_overlap"] == 1
+    assert clean(notes)[0].length == 2 * BEAT - GAP
+
+
+def test_release_gap_is_never_zero():
+    notes = [Note(0, BEAT, (0,)), Note(BEAT, 0, (1,))]
+    for style in conventions.STYLES:
+        assert grammar.violations(notes, "guitar", "expert", style, RES)["release_gap"] == 1
+        assert clean(notes, style)[0].length == BEAT - GAP
+
+
+def test_no_note_inside_a_sustain_on_its_lane():
+    notes = [Note(0, 4 * BEAT, (1, 2)), Note(BEAT, 0, (3,)), Note(2 * BEAT, 0, (2,))]
+    assert grammar.violations(notes, "guitar", "expert", "hybrid", RES)["note_in_sustain"] == 1
+    out = clean(notes)
+    assert out[0].lanes == (1, 2) and out[0].length == BEAT - GAP        # both lanes end together
+    assert len(out) == 3
+
+
+def test_too_short_after_trimming_becomes_a_plain_note():
+    notes = [Note(0, BEAT // 2, (0,)), Note(BEAT // 2, 0, (1,))]        # .375 beat would be left
+    assert clean(notes, "hybrid")[0].length == 0
+    assert clean(notes, "neversoft")[0].length == 0
+    assert clean(notes, "harmonix")[0].length == BEAT // 2 - GAP        # Harmonix keeps shorter ones
+
+
+@pytest.mark.parametrize("instrument,difficulty", [("guitar", "expert"), ("bass", "medium"), ("drums", "easy")])
+def test_crowding_is_thinned(instrument, difficulty):
+    step = BEAT // 4 if instrument == "guitar" else BEAT // 2
+    notes = [Note(t, 0, (1,)) for t in range(0, 8 * BEAT, step)]
+    d = grammar.ORDER.index(difficulty)
+    limit = grammar.CROWD_LIMIT[instrument][d]
+    out = grammar.clean(notes, instrument, difficulty, "hybrid", RES)
+    ticks = np.array([n.tick for n in out])
+    counts = [((ticks >= t) & (ticks < t + 2 * BEAT)).sum() for t in ticks]
+    assert max(counts) <= limit
+    assert {n.tick for n in out} <= {n.tick for n in notes}
+    assert set(range(0, 8 * BEAT, BEAT)) <= {n.tick for n in out}       # the beats are what stays
+
+
+# ---------------------------------------------------------------- the whole part
+
+def played(seed=1, count=120):
+    """A part with its two lengths, as pitched.split_events gives it."""
+    rng = np.random.default_rng(seed)
+    ticks = np.cumsum(rng.choice([BEAT // 2, BEAT, 2 * BEAT], count))
+    frets = rng.integers(0, 5, count)
+    notes = [Note(int(t), 0, (int(f),)) for t, f in zip(ticks, frets)]
+    notes[::5] = [Note(n.tick, 0, (1, 2)) for n in notes[::5]]
+    room = np.diff(ticks, append=ticks[-1] + 4 * BEAT)
+    long = [Note(n.tick, int(r), n.lanes) for n, r in zip(notes, room)]
+    return notes, long
+
+
+@pytest.mark.parametrize("instrument", ("guitar", "bass"))
+def test_hybrid_places_notes_as_harmonix_does(instrument):
+    notes, long = played()
+    chart = Chart(RES, [(0, 120.0)], [(0, 4, 4)])
+    _n, rock = generate.build_levels(instrument, notes, notes, chart, "harmonix")
+    _n, both = generate.build_levels(instrument, notes, long, chart, "hybrid")
+    assert set(both) == set(rock) == {"easy", "medium", "hard", "expert"}
+    for diff in rock:
+        assert [(n.tick, n.lanes, n.flags) for n in both[diff]] == [(n.tick, n.lanes, n.flags) for n in rock[diff]]
+        assert not grammar.violations(both[diff], instrument, diff, "hybrid", RES), diff
+    assert sum(n.length > 0 for n in both["expert"]) > sum(n.length > 0 for n in rock["expert"])
+    for a, b in zip(both["expert"], both["expert"][1:]):
+        assert not a.length or b.tick - (a.tick + a.length) >= GAP
+
+
+def test_hybrid_bass_extras_change_frets_only():
+    notes, long = played(2)
+    moved = [Note(n.tick, n.length, tuple((l + 1) % 5 for l in n.lanes)) for n in notes]
+    extra = {"frets": moved, "midi": [30.0 + (i % 40) for i in range(len(notes))]}
+    chart = Chart(RES, [(0, 120.0)], [(0, 4, 4)])
+    _n, plain = generate.build_levels("bass", notes, long, chart, "hybrid")
+    _n, out = generate.build_levels("bass", notes, long, chart, "hybrid", extra=extra)
+    for diff in plain:
+        assert [n.tick for n in out[diff]] == [n.tick for n in plain[diff]]
+        assert not grammar.violations(out[diff], "bass", diff, "hybrid", RES)
+    assert any(n.lanes == (OPEN,) for n in out["expert"])
+    assert not any(n.lanes == (OPEN,) for n in out["easy"])
+
+
+def test_opens_are_few_low_and_calm():
+    notes = [Note(i * BEAT, 0, (i // 2 % 3,)) for i in range(100)]
+    midi = {n.tick: 28.0 if i % 10 in (0, 1) else 45.0 for i, n in enumerate(notes)}
+    out = hybridbass.place_opens(notes, midi, "expert", RES)
+    opens = [n for n in out if n.lanes == (OPEN,)]
+    assert 0 < len(opens) <= hybridbass.OPEN_SHARE["expert"] * len(notes)
+    assert [n.tick for n in out] == [n.tick for n in notes]
+    assert all(midi[n.tick] == 28.0 for n in opens)
+    assert hybridbass.place_opens(notes, midi, "easy", RES) == notes
+    assert hybridbass.place_opens(notes, midi, "expert", RES, enabled=False) == notes
+    # not in a fast passage, never from a chord
+    fast = [Note(i * BEAT // 4, 0, (0,)) for i in range(100)]
+    assert hybridbass.place_opens(fast, {n.tick: 28.0 for n in fast}, "expert", RES) == fast
+    chords = [Note(i * BEAT, 0, (0, 1)) for i in range(100)]
+    assert hybridbass.place_opens(chords, {n.tick: 28.0 for n in chords}, "expert", RES) == chords
+
+
+def test_step_prior_rewards_small_moves_with_the_pitch():
+    prior = hybridbass.step_prior(np.array([30.0, 32.0, 32.0]), 1.0)
+    assert prior[1, 1, 2] == 1 and prior[1, 1, 0] == 0 and prior[1, 1, 3] == 1 and prior[1, 1, 4] == 0 and prior[1, 5, 0] == 0
+    assert not prior[2].any()
+
+
+def test_events_hold_by_the_neversoft_rules():
+    prob = np.zeros((600, 4), np.float32)
+    prob[50::100, 0] = 1.0
+    prob[:, 2] = 0.5          # above Neversoft's sustain threshold, below Harmonix's
+    grid = beats.BeatGrid(np.arange(16) * 0.5)
+    ev = {s: pitched.events(prob, grid, "guitar", s) for s in conventions.STYLES}
+    assert list(ev["hybrid"]["ticks"]) == list(ev["harmonix"]["ticks"])
+    assert list(ev["hybrid"]["length"]) == list(ev["neversoft"]["length"])
+    assert list(ev["hybrid"]["note_length"]) == list(ev["harmonix"]["length"])
+    assert ev["hybrid"]["length"].sum() > 0 == ev["harmonix"]["length"].sum()
+
+
+def test_service_passes_the_style_on():
+    c = mock.Mock()
+    body = {"source": "youtube", "videoId": "dQw4w9WgXcQ", "artist": "A", "title": "T", "instruments": ["guitar"],
+            "difficulties": ["expert"]}
+    assert service._options(c, body)[0]["style"] == "hybrid"
+    for style in conventions.STYLES:
+        assert service._options(c, {**body, "style": style})[0]["style"] == style
+    assert service._options(c, {**body, "style": "nope"})[0]["style"] == "hybrid"

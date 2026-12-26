@@ -41,6 +41,7 @@
  "ac.inst.rhythm": "节奏吉他",
  "ac.inst.split": "节奏吉他（与主音相同，用于合作）",
  "ac.style": "风格",
+ "ac.style.hybrid": "两全其美（Rock Band 音符，Guitar Hero 长音）",
  "ac.style.harmonix": "Rock Band 风格（Harmonix）",
  "ac.style.neversoft": "Guitar Hero 风格（Neversoft）",
  "ac.output": "保存方式",

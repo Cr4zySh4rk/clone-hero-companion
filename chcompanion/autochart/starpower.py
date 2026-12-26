@@ -22,6 +22,7 @@ import numpy as np
 
 from . import chopt
 from .chartio import Chart
+from .conventions import style_for
 
 MODEL_PATH = Path(__file__).parent / "models" / "starpower.json"
 STYLES = ("harmonix", "neversoft")
@@ -114,7 +115,7 @@ class Part:
         self.span_beats = span if n else 0.0
         self.chords = np.concatenate([[0], np.cumsum(gems > 1)])
         self.held = np.concatenate([[0], np.cumsum(length > 0)])
-        self.song = [STYLES.index(style), INSTRUMENTS.index(instrument), n, n / self.span_beats if n else 0,
+        self.song = [STYLES.index(style_for("notes", style)), INSTRUMENTS.index(instrument), n, n / self.span_beats if n else 0,
                      60 * self.span_beats / max(secs[-1] - secs[0], 1.0) if n else 0, self.span_beats]
 
     # ------------------------------------------------------------ candidates
@@ -216,7 +217,7 @@ def place(notes: list, chart: Chart, style: str, instrument: str, others: list =
     part = Part(notes, chart, style, instrument, list(others))
     if len(part.notes) < MIN_NOTES_IN_SONG:
         return []
-    table = model["tables"][style][instrument]
+    table = model["tables"][style_for("notes", style)][instrument]
     a, b = part.candidates(table["max_beats"], table["max_notes"])
     if not len(a):
         return []

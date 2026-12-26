@@ -25,9 +25,10 @@ from pathlib import Path
 import numpy as np
 
 from .chartio import DIFFICULTIES, KICK, OPEN, Chart, Note
+from .conventions import STYLES as ALL_STYLES, style_for
 
 MODEL_PATH = Path(__file__).parent / "models" / "reducer.json"
-STYLES = ("harmonix", "neversoft")
+STYLES = ("harmonix", "neversoft")      # the official styles the models know ("hybrid" resolves to one)
 LOWER = ("easy", "medium", "hard")
 FIVE_FRET = ("guitar", "bass")
 SIZE_WEIGHT = 1.0
@@ -164,7 +165,7 @@ class Context:
 
 
 def _tags(n: int, diff: str, style: str) -> np.ndarray:
-    return np.tile(np.array([DIFFICULTIES.index(diff), STYLES.index(style)], np.float32), (n, 1))
+    return np.tile(np.array([DIFFICULTIES.index(diff), STYLES.index(style_for("notes", style))], np.float32), (n, 1))
 
 
 def keep_features(ctx: Context, diff: str, style: str) -> np.ndarray:
@@ -358,17 +359,21 @@ def select(beats: np.ndarray, score: np.ndarray, min_gap: float) -> list:
     return out[::-1]
 
 
+def trim_sustain(length: int, room: int, resolution: int) -> int:
+    """A kept note's sustain, ``room`` ticks before the next kept note: it ends 1/8 beat early, and is
+    dropped when less than 1/3 beat would be left."""
+    length = min(length, room - resolution // 8)
+    return length if length >= resolution // 3 else 0
+
+
 def _finish(ctx: Context, kept: list, lanes: list, diff: str) -> list:
     """Notes with sustains trimmed and flags carried over from Expert."""
     out = []
-    gap = ctx.res // 8
     for k, (i, shape) in enumerate(zip(kept, lanes)):
         src = ctx.notes[i]
         length = src.length
         if length and k + 1 < len(kept):
-            length = min(length, ctx.ticks[kept[k + 1]] - src.tick - gap)
-            if length < ctx.res // 3:
-                length = 0
+            length = trim_sustain(length, ctx.ticks[kept[k + 1]] - src.tick, ctx.res)
         if ctx.instrument == "drums":
             flags = {f for f in src.flags if f.startswith("cym") and int(f[3:]) in shape}
             moved = any(f"cym{l}" in src.flags for l in src.lanes if l not in shape)
@@ -384,7 +389,7 @@ def _finish(ctx: Context, kept: list, lanes: list, diff: str) -> list:
 
 
 def _params(model: dict, diff: str, style: str) -> dict:
-    return model["params"][diff][style]
+    return model["params"][diff][style_for("notes", style)]
 
 
 def predict_keep(model: dict, ctx: Context, style: str) -> dict:
@@ -523,12 +528,15 @@ def baseline_reduce(notes: list, instrument: str, chart: Chart, diff: str, min_g
 # ---------------------------------------------------------------- public API
 
 def reduce_all(expert_notes: list, instrument: str, chart: Chart, style: str = "harmonix",
-               targets=LOWER, model_path: str | None = None) -> dict:
-    """difficulty -> notes for every target, each a subset (in time) of the one above it."""
+               targets=LOWER, model_path: str | None = None, frets_from: list | None = None) -> dict:
+    """difficulty -> notes for every target, each a subset (in time) of the one above it.
+
+    ``frets_from``: the same Expert notes with other frets; which notes are kept is still decided on
+    ``expert_notes``, their frets are worked out from these."""
     if instrument not in FIVE_FRET + ("drums",):
         raise ValueError(f"unknown instrument {instrument!r}")
-    if style not in STYLES:
-        raise ValueError(f"style must be one of {STYLES}")
+    if style not in ALL_STYLES:
+        raise ValueError(f"style must be one of {ALL_STYLES}")
     bad = [t for t in targets if t not in LOWER]
     if bad:
         raise ValueError(f"cannot reduce to {bad[0]!r}")
@@ -545,12 +553,14 @@ def reduce_all(expert_notes: list, instrument: str, chart: Chart, style: str = "
         return {d: finish(baseline_reduce(expert, instrument, chart, d), d) for d in targets}
     ctx = Context(expert, instrument, chart)
     prob = predict_keep(model, ctx, style)
+    lane_ctx = ctx if frets_from is None else Context([n for n in frets_from if n.lanes], instrument, chart)
     out, within = {}, None
     for diff in ("hard", "medium", "easy"):
         kept = choose_notes(model, ctx, prob[diff], diff, style, within)
         within = {ctx.ticks[i] for i in kept}
         if diff in targets:
-            out[diff] = finish(_finish(ctx, kept, assign_lanes(model, ctx, kept, diff, style), diff), diff)
+            lanes = assign_lanes(model, lane_ctx, kept, diff, style)
+            out[diff] = finish(_finish(lane_ctx, kept, lanes, diff), diff)
     return out
 
 

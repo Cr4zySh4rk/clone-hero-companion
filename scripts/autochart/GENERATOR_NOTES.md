@@ -619,3 +619,50 @@ Final has been looked at before (several times in the sections above), so it is 
 
 End to end on a 3.6 minute dev song (sum of its stems, the real six-stem model, 2 CPU cores): 193 s,
 of which separation 185 s; peak memory 2.5 GB; the written chart reads back identically.
+
+## Hybrid style
+
+The app's default ("Best of both"): Harmonix charting with Neversoft sustains. `conventions.style_for(aspect,
+style)` is the only place that says which official style "hybrid" follows: `notes` -> Harmonix (onset, chord and
+drum thresholds, frets and chord shapes, reducer, HOPOs, star power, open notes off), `sustain` -> Neversoft
+(`sustain_threshold`, `sustain_min`, `sustain_gap`, the Easy/Medium sustain limit). `generate.build_levels` builds
+the Harmonix part and then replaces only the lengths, so ticks, frets and flags of guitar and drums are identical
+to the Harmonix style (tested). Snapping to the grid does not depend on the style.
+
+**Bass** also takes two things from Neversoft (`hybridbass.py`), never changing which ticks have a note:
+
+* a bonus (`STEP_BONUS`) for moving one or two frets the way the pitch moves; the reducer picks Hard/Medium/Easy
+  notes on the Harmonix frets and works out their frets from the livelier ones (`reduce_all(frets_from=)`);
+* a few open notes (`HYBRID_BASS_OPEN`): whole runs of one repeated low note, at least half a beat from their
+  neighbours, at most 6 / 5 / 1 / 0 % of Expert / Hard / Medium / Easy.
+
+Lead guitar borrows no fret movement.
+
+### Grammar rules added for every style
+
+* A sustain ends at least 1/8 beat before the next note (no overlaps, nothing inside a sustain). Official
+  Neversoft charts leave almost nothing (5th percentile of the gaps above zero: .002 beat; on Expert 4 % of
+  sustains run into the next note and 4 % touch it), so 1/8, the Harmonix 5th percentile, is used.
+* Neversoft and hybrid sustains shorter than their `sustain_min` (.496 beat) after trimming become plain notes.
+  This drops the sustain of notes an 8th apart, which Neversoft charts do hold.
+* At most `CROWD_LIMIT` notes within 2 beats (official Harmonix 99th percentile per instrument and difficulty).
+
+These change Harmonix and Neversoft output too.
+
+### Measurements
+
+Official training charts, bass, frets only (opens left out): change of fret between neighbours, Harmonix /
+Neversoft: Expert .489 / .449, Hard .498 / .451, Medium .546 / .483, Easy .606 / .485. So Neversoft does not move
+more on frets; what it has is opens (Expert 12.7 %, Hard 10.5 %, Medium 2.8 %, Easy 0).
+
+`STEP_BONUS` sweep (separated dev, hybrid bass; dev official Neversoft change rate E/H/M/Easy .52/.50/.52/.52):
+
+| bonus | change E / H / M / Easy | exact lane E | onset F E |
+|---|---|---|---|
+| 0 | .414 / .417 / .483 / .545 | .411 | .893 |
+| 1.0 | .447 / .438 / .498 / .557 | .391 | .893 |
+| 2.5 (chosen) | .485 / .465 / .516 / .569 | .356 | .893 |
+| 4.0 | .505 / .483 / .530 / .582 | .338 | .893 |
+
+**Provisional:** `STEP_BONUS`, the open shares and the rules above have not had the full three-style comparison
+(`eval_styles.py`: officials, dev separated and true, then final once).

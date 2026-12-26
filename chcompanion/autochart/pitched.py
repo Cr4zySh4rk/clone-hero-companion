@@ -16,8 +16,9 @@ import numpy as np
 from . import features as F
 from . import net
 from .beats import TICKS_PER_BEAT, BeatGrid, onset_envelope
+from . import hybridbass
 from .chartio import OPEN, Note
-from .conventions import convention
+from .conventions import convention, style_for
 from .density import activity_gain
 from .grid import beat_position, fine_time, pick_peaks, snap
 
@@ -225,7 +226,7 @@ def events(prob: np.ndarray, grid: BeatGrid, instrument: str, style: str, params
     if not len(peaks):
         e = np.zeros(0)
         return {"ticks": e.astype(np.int64), "length": e.astype(np.int64), "chord": e.astype(bool),
-                "open": e.astype(bool), "time": e}
+                "open": e.astype(bool), "time": e, "note_length": e.astype(np.int64)}
     times = fine_time(curve, peaks)
     ticks = snap(times, curve[peaks], grid)
     order = np.lexsort((-curve[peaks], ticks))
@@ -241,8 +242,20 @@ def events(prob: np.ndarray, grid: BeatGrid, instrument: str, style: str, params
 
     chord = np.array([around(1, f) >= c["chord_threshold"] for f in peaks])
     opened = np.array([around(3, f) >= c["open_threshold"] for f in peaks])
-    # sustains: how long the note keeps sounding, in beats
+    # sustains. "note_length" is what the style the notes follow would hold (the fret models take it as
+    # input); it differs from "length" for hybrid only
     pos = beat_position(times, grid.beats)
+    length = _sustains(prob, grid, peaks, ticks, pos, c)
+    notes_style = style_for("notes", style)
+    note_length = length if notes_style == style else _sustains(
+        prob, grid, peaks, ticks, pos, {**convention(notes_style, instrument), **(params or {})})
+    return {"ticks": ticks, "length": length, "note_length": note_length, "chord": chord, "open": opened,
+            "time": times}
+
+
+def _sustains(prob: np.ndarray, grid: BeatGrid, peaks: np.ndarray, ticks: np.ndarray, pos: np.ndarray,
+              c: dict) -> np.ndarray:
+    """Ticks each note is held (0: not a sustain) under the convention ``c``: how long it keeps sounding."""
     length = np.zeros(len(ticks), np.int64)
     gap = int(round(c["sustain_gap"] * TICKS_PER_BEAT))
     for k, f in enumerate(peaks):
@@ -259,15 +272,18 @@ def events(prob: np.ndarray, grid: BeatGrid, instrument: str, style: str, params
         ln = min(ln, int(room * TICKS_PER_BEAT) - gap)
         if ln >= c["sustain_min"] * TICKS_PER_BEAT:
             length[k] = ln
-    return {"ticks": ticks, "length": length, "chord": chord, "open": opened, "time": times}
+    return length
 
 
-def notes_from_events(instrument: str, audio: np.ndarray, ev: dict, style: str = "harmonix") -> list:
-    """Give events their frets."""
+def notes_from_events(instrument: str, audio: np.ndarray, ev: dict, style: str = "harmonix",
+                      pitch: dict | None = None, step_bonus: float = 0.0) -> list:
+    """Give events their frets. ``pitch`` is ``pitches`` of the events if already measured; ``step_bonus``
+    favours one-fret steps with the pitch (hybrid bass)."""
     ticks, chord = ev["ticks"], ev["chord"]
     if not len(ticks):
         return []
-    pitch = pitches(audio, ev["time"], instrument)
+    pitch = pitches(audio, ev["time"], instrument) if pitch is None else pitch
+    style = style_for("notes", style)
     never = style == "neversoft"
     c = convention(style, instrument)
     shapes = None
@@ -284,7 +300,10 @@ def notes_from_events(instrument: str, audio: np.ndarray, ev: dict, style: str =
             prob[low, :, :FRETS] = 1e-6
             prob[low, :, 5] = 1.0
             prob[~low, :, 5] *= np.where(ev["open"][~low], 4.0, 0.3)[:, None]
-        frets = decode_frets(prob, allow_open, motion_prior(pitch["midi"], c["motion_weight"]))
+        prior = motion_prior(pitch["midi"], c["motion_weight"])
+        if step_bonus:
+            prior = prior + hybridbass.step_prior(pitch["midi"], step_bonus)
+        frets = decode_frets(prob, allow_open, prior)
         prevs = np.concatenate([[0], frets[:-1] + 1])
         shapes = prob[np.arange(len(frets)), prevs, FRETS:]
     else:
@@ -301,10 +320,37 @@ def notes_from_events(instrument: str, audio: np.ndarray, ev: dict, style: str =
     return out
 
 
+def split_events(instrument: str, audio: np.ndarray, ev: dict, style: str) -> tuple:
+    """(notes held as the note style holds them, the same notes held as ``style``'s sustain style does,
+    extra).
+
+    The first two are equal unless the style takes notes and sustains from different official styles.
+    ``extra`` is None except for hybrid bass: {"frets": the notes with its livelier frets, "midi": the
+    pitch of each}."""
+    pitch = pitches(audio, ev["time"], instrument) if len(ev["ticks"]) else None
+    held = {**ev, "length": ev.get("note_length", ev["length"])}
+    notes = notes_from_events(instrument, audio, held, style, pitch)
+    sustained = [Note(n.tick, int(ln), n.lanes, n.flags) for n, ln in zip(notes, ev["length"])]
+    extra = None
+    if instrument == "bass" and style == "hybrid" and notes:
+        extra = {"frets": notes_from_events(instrument, audio, held, style, pitch, hybridbass.STEP_BONUS),
+                 "midi": [float(m) for m in pitch["midi"]]}
+    return notes, sustained, extra
+
+
 def transcribe(instrument: str, audio: np.ndarray, grid: BeatGrid, style: str = "harmonix",
                prob: np.ndarray | None = None, params: dict | None = None) -> list:
     """Expert notes of ``instrument`` ("bass" or "guitar") from its stem."""
+    notes, sustained, extra = transcribe_split(instrument, audio, grid, style, prob, params)
+    if extra:       # hybrid bass: its own frets, with the sustains
+        return [Note(n.tick, s.length, n.lanes, n.flags) for n, s in zip(extra["frets"], sustained)]
+    return sustained
+
+
+def transcribe_split(instrument: str, audio: np.ndarray, grid: BeatGrid, style: str = "harmonix",
+                     prob: np.ndarray | None = None, params: dict | None = None) -> tuple:
+    """``split_events`` of the stem: (notes in the note style, notes with the style's sustains, extra)."""
     if instrument not in PITCH_RANGE:
         raise ValueError(f"not a five-fret instrument: {instrument!r}")
     prob = onset_frames(instrument, audio, grid) if prob is None else prob
-    return notes_from_events(instrument, audio, events(prob, grid, instrument, style, params), style)
+    return split_events(instrument, audio, events(prob, grid, instrument, style, params), style)

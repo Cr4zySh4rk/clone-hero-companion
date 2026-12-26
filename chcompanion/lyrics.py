@@ -259,7 +259,7 @@ def strip_variant(s: str) -> str:
 def clean_title(s: str) -> str:
     s = TAG_RE.sub("", s)
     s = re.sub(r"\((?:WaveGroup|[^)]*(?:Rock Band|Guitar Hero|Rip|Cover|Chart)[^)]*)\)", "", s, flags=re.I)
-    s = re.sub(r"\((?:harmonix|neversoft) like\)", "", s, flags=re.I)      # beta auto-chart names
+    s = re.sub(r"\((?:harmonix|neversoft|hybrid) like\)", "", s, flags=re.I)      # beta auto-chart names
     s = strip_variant(s)
     return re.sub(r"\s+", " ", s).strip()
 

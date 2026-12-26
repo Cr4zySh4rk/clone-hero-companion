@@ -1,7 +1,6 @@
 """Playability rules, run last on every generated or reduced part.
 
-The limits come from counting all official Harmonix/Neversoft charts: each is something officials
-do in (nearly) no case, so an official part should pass almost untouched.
+The limits come from counting all official Harmonix/Neversoft charts:
 
 * one note per tick;
 * an open note is never chorded with frets;
@@ -10,9 +9,16 @@ do in (nearly) no case, so an official part should pass almost untouched.
 * drums: at most two hand pads plus kick; cymbal flags only on yellow/blue/green lanes that are hit;
   2x kick only on Expert; Easy never has kick together with a hand;
 * notes are at least ``MIN_GAP`` beats apart (the official 0.1st percentile);
-* a sustain ends before the next note (by 1/8 beat for Harmonix) and is at least 1/8 beat long;
-  drums have none;
+* no crowding: at most ``CROWD_LIMIT`` notes start within any ``CROWD_WINDOW`` beats (the official
+  Harmonix 99th percentile, for every style); the metrically weakest note goes;
+* a sustain ends at least ``RELEASE_GAP`` beats before the next note, whatever its lane, so no sustain
+  overlaps a note or holds one inside it (a chord has one length: its lanes end together);
+* a sustain is at least 1/8 beat long, and where sustains are Neversoft's (neversoft, hybrid) at least
+  their ``sustain_min``: shorter after trimming, it becomes a plain note. Drums have none;
 * star power phrases contain a note.
+
+The sustain rules are stricter than Neversoft's own charting, which holds notes right up to the next one
+and sometimes through it (extended sustains).
 """
 from __future__ import annotations
 
@@ -20,6 +26,7 @@ import bisect
 from collections import Counter
 
 from .chartio import KICK, OPEN, Note
+from .conventions import convention, style_for
 
 # beats: (easy, medium, hard, expert)
 MIN_GAP = {
@@ -29,7 +36,13 @@ MIN_GAP = {
 ORDER = ("easy", "medium", "hard", "expert")
 MAX_CHORD = (2, 2, 3, 3)
 MAX_SPAN = (2, 3, 3, 4)
-SUSTAIN_GAP = {"harmonix": 0.125, "neversoft": 0.0}
+# beats between a sustain's end and the next note. Official Neversoft charts leave next to nothing (5th
+# percentile of the gaps above zero: .002 beat), too little to be sure of a release, so every style gets
+# the 1/8 beat that is the official Harmonix 5th percentile
+RELEASE_GAP = 0.125
+CROWD_WINDOW = 2          # beats
+# most notes starting within CROWD_WINDOW: official Harmonix 99th percentile, (easy, medium, hard, expert)
+CROWD_LIMIT = {"guitar": (3, 4, 8, 12), "bass": (3, 4, 7, 8), "drums": (4, 5, 8, 14)}
 
 
 def _merge(notes: list, found: Counter) -> list:
@@ -72,11 +85,43 @@ def _shape(n: Note, instrument: str, d: int, found: Counter) -> Note:
     return Note(n.tick, n.length, lanes, flags)
 
 
+def _strength(tick: int, resolution: int) -> int:
+    """Metric weight of a position: on the beat (3), on the 8th (2), on the 16th (1), elsewhere (0)."""
+    for weight, part in ((3, 1), (2, 2), (1, 4)):
+        step = resolution / part
+        if abs(tick - round(tick / step) * step) <= 1:
+            return weight
+    return 0
+
+
+def _thin(notes: list, instrument: str, d: int, resolution: int, found: Counter) -> list:
+    """No more than CROWD_LIMIT notes within any window of CROWD_WINDOW beats."""
+    limit = CROWD_LIMIT[instrument][d]
+    span = CROWD_WINDOW * resolution - resolution // 48      # a note exactly a window later is outside
+    out: list = []
+    for n in notes:
+        out.append(n)
+        first = bisect.bisect_right(out, n.tick - span, key=lambda m: m.tick)
+        if len(out) - first > limit:         # the weakest position goes, the latest of equals
+            del out[min(range(first, len(out)), key=lambda i: (_strength(out[i].tick, resolution), -i))]
+            found["crowded"] += 1
+    return out
+
+
+def _count_inside(notes: list, found: Counter):
+    """Notes that start while a sustain on one of their lanes is still held."""
+    ticks = [n.tick for n in notes]
+    for i, n in enumerate(notes):
+        for m in notes[i + 1:bisect.bisect_left(ticks, n.tick + n.length)]:
+            if set(m.lanes) & set(n.lanes):
+                found["note_in_sustain"] += 1
+
+
 def _run(notes: list, instrument: str, difficulty: str, style: str, resolution: int) -> tuple:
     found: Counter = Counter()
     d = ORDER.index(difficulty)
     # one tick of slack for rounding
-    min_gap = MIN_GAP[style][instrument][d] * resolution - 1
+    min_gap = MIN_GAP[style_for("notes", style)][instrument][d] * resolution - 1
     out: list = []
     for n in _merge(notes, found):
         n = _shape(n, instrument, d, found)
@@ -86,7 +131,13 @@ def _run(notes: list, instrument: str, difficulty: str, style: str, resolution: 
             found["too_close"] += 1
             continue
         out.append(n)
-    gap = int(round(SUSTAIN_GAP[style] * resolution))
+    out = _thin(out, instrument, d, resolution, found)
+    gap = int(round(RELEASE_GAP * resolution))
+    shortest = resolution // 8
+    if instrument != "drums":
+        if style_for("sustain", style) == "neversoft":
+            shortest = max(shortest, convention(style, instrument)["sustain_min"] * resolution)
+        _count_inside(sorted(_merge(notes, Counter()), key=lambda n: n.tick), found)
     for i, n in enumerate(out):
         length = n.length
         if instrument == "drums":
@@ -98,8 +149,12 @@ def _run(notes: list, instrument: str, difficulty: str, style: str, resolution: 
                 room = out[i + 1].tick - n.tick
                 if length > room:
                     found["sustain_overlap"] += 1
+                elif length > room - gap:
+                    found["release_gap"] += 1
                 length = min(length, room - gap)
-            if length < resolution // 8:
+            if 0 < length < shortest:
+                found["short_sustain"] += 1
+            if length < shortest:
                 length = 0
         if length != n.length:
             out[i] = Note(n.tick, max(0, length), n.lanes, n.flags)

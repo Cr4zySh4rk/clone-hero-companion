@@ -33,17 +33,17 @@ from ..process import run as run_process
 from ..sources import itunes, links, spotify
 from ..sng import open_sng, write_sng
 from . import chartio, models
+from .conventions import STYLES
 
 log = logging.getLogger(__name__)
 
 AUDIO_EXTS = (".mp3", ".ogg", ".opus", ".wav", ".flac", ".m4a")
 INSTRUMENTS = ("guitar", "bass", "drums", "rhythm")
 DIFFICULTIES = chartio.DIFFICULTIES
-STYLES = ("harmonix", "neversoft")
 SUFFIX = " (Auto-chart)"
 # Beta builds name songs after their style instead, so the two styles of a song can be compared.
-STYLE_SUFFIX = {"harmonix": " (harmonix like)", "neversoft": " (neversoft like)"}
-_STYLE_SUFFIX_RE = re.compile(r"(?:\s*\((?:harmonix|neversoft) like\)(?: \d+)?)+$", re.I)
+STYLE_SUFFIX = {s: f" ({s} like)" for s in STYLES}
+_STYLE_SUFFIX_RE = re.compile(r"(?:\s*\((?:harmonix|neversoft|hybrid) like\)(?: \d+)?)+$", re.I)
 MAX_PICKS = 25
 CHARTER = "Clone Hero Companion Auto-chart"
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -382,7 +382,7 @@ def _clean_list(values, allowed) -> list:
 def _options(c, body: dict) -> tuple[dict, str, bool]:
     """(job options, job title, needs the separation model) from a start request."""
     source = body.get("source")
-    style = body.get("style") if body.get("style") in STYLES else "harmonix"
+    style = body.get("style") if body.get("style") in STYLES else "hybrid"
     if source == "library":
         song = c.libmgr.get(str(body.get("id") or ""))
         if song is None:

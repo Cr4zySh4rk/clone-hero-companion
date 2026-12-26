@@ -1,4 +1,7 @@
-"""Charting conventions per style ("harmonix" | "neversoft") and instrument.
+"""Charting conventions per style ("harmonix" | "neversoft" | "hybrid") and instrument.
+
+Official charts (and so every model and table) come in two styles. "hybrid" is not a third one: it takes
+each aspect from one of them, and ``style_for`` is the one place that says which.
 
 Defaults come from counting official charts; ``models/conventions.json`` (written by the training and
 tuning scripts) overrides them.
@@ -11,6 +14,14 @@ from functools import lru_cache
 from pathlib import Path
 
 PATH = Path(__file__).parent / "models" / "conventions.json"
+
+STYLES = ("harmonix", "neversoft", "hybrid")
+# hybrid: Harmonix charting (which notes, chords, placement) with Neversoft sustains
+HYBRID = {"notes": "harmonix", "sustain": "neversoft"}
+# hybrid bass also plays a few open notes, where they are easy (hybridbass.py)
+HYBRID_BASS_OPEN = True
+# the convention values that decide how long a note is held
+SUSTAIN_KEYS = ("sustain_threshold", "sustain_min", "sustain_gap")
 
 DEFAULTS = {
     "onset_threshold": 0.5, "chord_threshold": 0.5, "open_threshold": 0.5, "sustain_threshold": 0.5,
@@ -40,7 +51,24 @@ def _learned(path: str) -> dict:
         return {}
 
 
+def style_for(aspect: str, style: str) -> str:
+    """The official style that ``style`` follows for ``aspect``: "notes" (everything that is not about
+    how long notes are held) or "sustain"."""
+    if aspect not in HYBRID:
+        raise ValueError(f"unknown aspect {aspect!r}")
+    return HYBRID[aspect] if style == "hybrid" else style
+
+
 def convention(style: str, instrument: str) -> dict:
+    notes, sustain = style_for("notes", style), style_for("sustain", style)
+    out = _official(notes, instrument)
+    if sustain != notes:
+        held = _official(sustain, instrument)
+        out.update({k: held[k] for k in SUSTAIN_KEYS})
+    return out
+
+
+def _official(style: str, instrument: str) -> dict:
     out = dict(DEFAULTS)
     table = STYLE_DEFAULTS.get(style, {})
     out.update(table.get("*", {}))

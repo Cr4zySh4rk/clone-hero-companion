@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from .chartio import Chart, Note
+from .conventions import style_for
 
 REF_PATH = Path(__file__).parent / "models" / "density_ref.json"
 WINDOW_BARS = 2
@@ -236,7 +237,7 @@ def activity_gain(curve: np.ndarray, threshold: float, frame_beats: np.ndarray, 
 def limit_sustains(notes: list, expert: list, instrument: str, difficulty: str, style: str) -> list:
     """Drop the shortest sustains of an Easy or Medium part until its sustain share stands to Expert's as
     in the official charts (official median ratio). Never adds sustains."""
-    table = SUSTAIN_MEDIANS.get(style, {}).get(instrument)
+    table = SUSTAIN_MEDIANS.get(style_for("sustain", style), {}).get(instrument)
     if not table or difficulty not in SUSTAIN_LIMITED or not notes or not expert:
         return list(notes)
     share = sum(n.length > 0 for n in expert) / len(expert)

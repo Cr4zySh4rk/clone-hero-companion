@@ -83,7 +83,7 @@ view.innerHTML = `
     </section>
     <section class="ac-card">
       <label class="ac-field ac-style"><span data-i18n="ac.style"></span>
-        <select id="acStyle"><option value="harmonix" data-i18n="ac.style.harmonix"></option><option value="neversoft" data-i18n="ac.style.neversoft"></option></select></label>
+        <select id="acStyle"><option value="hybrid" data-i18n="ac.style.hybrid" selected></option><option value="harmonix" data-i18n="ac.style.harmonix"></option><option value="neversoft" data-i18n="ac.style.neversoft"></option></select></label>
       <div data-panel="library" class="ac-output" hidden>
         <h3 data-i18n="ac.output"></h3>
         <label class="ac-check"><input type="radio" name="acOut" value="copy" checked> <span data-i18n="ac.output.copy"></span></label>

@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from .chartio import DIFFICULTIES, OPEN, Chart, Note, natural_hopos
+from .conventions import style_for
 from .reduce import Trees
 
 MODEL_PATH = Path(__file__).parent / "models" / "hopo.json"
@@ -43,6 +44,7 @@ def states(notes: list, thresh: int) -> list:
 
 def features(notes: list, instrument: str, difficulty: str, style: str, chart: Chart) -> np.ndarray:
     """(notes, D) context features of one tick-sorted part."""
+    style = style_for("notes", style)
     n = len(notes)
     res = chart.resolution
     tm = chart.tempo_map()
@@ -132,6 +134,7 @@ def decide(notes: list, resolution: int, prob: np.ndarray, tap: np.ndarray, marg
 def apply(notes: list, chart: Chart, instrument: str, difficulty: str, style: str = "harmonix",
           model_path: str | None = None) -> list:
     """The part with "hopo" / "strum" / "tap" flags set the way officials would."""
+    style = style_for("notes", style)
     model = load_model(model_path or str(MODEL_PATH))
     if instrument not in ("guitar", "bass") or not notes or model is None:
         return list(notes)
