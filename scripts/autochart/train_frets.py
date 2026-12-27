@@ -219,8 +219,14 @@ def main():
     ap.add_argument("--instruments", nargs="+", default=["bass", "guitar"])
     ap.add_argument("--epochs", type=int, default=G.env("CHC_AC_FRET_EPOCHS", 15, int))
     ap.add_argument("--width", type=int, default=G.env("CHC_AC_FRET_WIDTH", 128, int))
+    ap.add_argument("--model", choices=("v1", "v2"), default="v1",
+                    help="v2: the lead guitar sequence model (train_frets_v2.py, fret_guitar_v2.onnx)")
     args = ap.parse_args()
     MODELS.mkdir(parents=True, exist_ok=True)
+    if args.model == "v2" and not args.conventions_only:
+        import train_frets_v2
+        train_frets_v2.train()
+        return
     path = MODELS / "conventions.json"
     if args.conventions_only:
         songs = [s for s in G.library_songs() if s["split"] == "train"] + C.official_charts()

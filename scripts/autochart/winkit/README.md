@@ -144,6 +144,13 @@ Limit of this comparison: only the base arm's timing nets and conventions come f
 fret, reducer, HOPO, star power and density files are the ones already in that folder (copies of the shipped
 ones). A difference there can come from retraining on this PC as much as from the extra charts.
 
+## Lead guitar fret model v2
+
+`frets_v2_all.bat` (needs ab_community.bat and its cached corpus; no other job running): copies
+`models_ab_official` to `models_ab_frets_v2_base` and `models_ab_frets_v2`, prints the fret diagnostics of the
+base, trains `fret_guitar_v2.onnx` (with the extra official charts too if they are cached;
+`CHC_AC_FRETS_V2_EXTRA=0` in settings.bat leaves them out) and writes `ab_out\compare_frets_v2.txt`.
+
 ## Handing results back
 Run `pack.bat`, then send `winkit_out.zip`: new models, checkpoints, the comparison, logs and metrics.
 The exported separator is `winkit_out\htdemucs6s-ft-v1-fp16.onnx` with its size and SHA-256 in the

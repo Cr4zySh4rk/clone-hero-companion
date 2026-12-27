@@ -13,6 +13,7 @@ The optional rhythm guitar is a weave of the lead and bass parts (`rhythm.py`, s
 | drums | `drums.onnx`: 8 pad classes from the drum stem + position in the bar | peak picking, grid snapping, two-hand limit |
 | bass, guitar | `bass.onnx` / `guitar.onnx`: onset, chord, sustain, open | grid snapping, sustain rules, harmonic-salience pitch |
 | frets | `fret_bass.onnx` / `fret_guitar.onnx`: pitch contour + previous fret -> fret, chord shape | Viterbi |
+| lead frets v2 | `fret_guitar_v2.onnx` when present: phrase sequence model (see "Lead guitar fret model v2") | Viterbi |
 | conventions | `conventions.json`: thresholds (tuned on dev), sustain gap/length, star power spacing (counted) | |
 
 ## Data and splits
@@ -33,6 +34,8 @@ Only Harmonix and Neversoft charts are used. Community charts are never read for
     python gen_data.py dev                    # dev feature cache
     python train_nets.py beat|drums|bass|guitar
     python train_frets.py
+    python train_frets.py --model v2          # lead guitar sequence model, from the same caches
+    python fret_diagnostics.py dev           # what kind of fret mistakes are made
     python tune.py --mode sep
     python eval_generate.py dev [--mode sep] [--chain]
     python eval_split.py --mode sep
@@ -743,3 +746,39 @@ at the cost of exact lane agreement (.356 -> .338), which is accepted. The open-
 
 **Still provisional:** the open shares and the crowding cap have not had the full three-style comparison
 (`eval_styles.py`: officials, dev separated and true, then final once).
+
+## Lead guitar fret model v2 (not yet trained on real data)
+
+Problem: lead Expert exact-lane agreement with official charts is about .22-.27. v1 judges every note on its own
+(summaries of the neighbourhood plus the previous fret).
+
+**Design** (`chcompanion/autochart/fretv2.py`, shared by training and the app; `train_frets_v2.py`):
+
+* Input per note (259): the 162 v1 features; the semitone spectrum of the separated guitar stem just after the
+  onset (E2..E6, 49 bins) and its chroma (12); 36 scalars: pitch from v1's salience and from the cached spectrum,
+  changes from the neighbouring notes, rank within the phrase / bar / last 16 notes, inter-onset intervals, beat
+  and bar position, chord flags, spectrum similarity to the neighbours, and how much the bar repeats one of the
+  16 bars before it (with the pitch change from the matching note). The spectra are rounded and halved to 50 fps
+  as `corpus.py` caches them, so training and inference see the same numbers.
+* Network: linear 96, two bidirectional GRU layers (96 each way), 128 mixing layer; ~344k parameters,
+  ~1.4 MB ONNX, CPU. Phrases: cut at a rest of 2+ beats (after 32 notes) or at 128 notes.
+* Output: v1's contract (notes, 7 previous frets, 6 frets + 4 chord shapes), from a "where on the neck" head
+  plus a "change of fret" head (-4..4) indexed by the previous fret. Viterbi, fret weights and the motion prior
+  are unchanged; guitar still borrows no Neversoft movement. Bass is untouched.
+* Loss: fret cross-entropy given the true previous fret, + .3 position head alone, + .3 contour (down / same /
+  up), + .4 chord shape. Official charts only; Harmonix and Neversoft told apart by the style input (the app
+  asks for Harmonix). Early stopping on dev exact lane (official notes given, separated stems).
+* Used when the models folder has the file; `CHC_AUTOCHART_FRETS_V2=0` forces v1.
+
+**A/B** (`winkit/frets_v2_all.bat`): diagnostics of v1, train v2 into `models_ab_frets_v2`, compare on dev.
+Adopt if Expert lead exact lane +.01 or contour +.02 with no accuracy measure (lane, chord shape, contour, hand
+position, onset F) down more than .005; reject only for grammar violations or NPS / chord share / fret change /
+big jumps up over 20 %.
+
+**Limits**: the chord head gives only chord / not chord, so chord size is the network's own; training uses
+official onsets and chords while the app's are predicted; the epoch is chosen on the dev songs the A/B also
+uses (slightly optimistic; check a winner on final once); bars are taken as four beats.
+
+`fret_diagnostics.py`: exact lane, chord shape, distance of wrong frets, contour, intervals, hand position per 2
+bars, per section and difficulty, with misses split into chord / position / direction; "chart" mode gives the
+official notes so only the fret model is measured.

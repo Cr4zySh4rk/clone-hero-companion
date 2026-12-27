@@ -7,6 +7,7 @@
 4. A network learned from official charts maps the pitch *contour* to frets (``fret_<instrument>.onnx``):
    frets are relative, so it sees each pitch against its neighbourhood and the previous fret.
 
+Lead guitar uses the sequence model of fretv2.py instead when the models folder has it.
 Without the model files, spectral flux and a rank-based fret rule are used.
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import features as F
+from . import fretv2
 from . import net
 from .beats import TICKS_PER_BEAT, BeatGrid, onset_envelope
 from . import hybridbass
@@ -287,8 +289,11 @@ def notes_from_events(instrument: str, audio: np.ndarray, ev: dict, style: str =
     never = style == "neversoft"
     c = convention(style, instrument)
     shapes = None
-    if net.available(f"fret_{instrument}"):
-        prob = fret_probabilities(instrument, fret_features(pitch, ticks, chord, ev["length"] > 0, never))
+    v2 = instrument == "guitar" and fretv2.enabled()
+    if v2 or net.available(f"fret_{instrument}"):
+        base = fret_features(pitch, ticks, chord, ev["length"] > 0, never)
+        prob = fretv2.probabilities(base, ticks, ev["time"], chord, audio) if v2 \
+            else fret_probabilities(instrument, base)
         # the most probable sequence hugs the middle of the neck; charters use the ends more
         prob[:, :, :5] *= np.array(c["fret_bias"], np.float32)
         allow_open = bool(c["allow_open"])

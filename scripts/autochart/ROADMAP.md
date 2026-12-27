@@ -48,10 +48,17 @@ many songs survive game identification and the checks (RhythmVerse downloads sta
 fret/reducer/HOPO/star power/density part of the comparison is against the shipped files, not a same-run retrain;
 one seed, so differences near 0.005 can be noise.
 
+## Next: lead guitar fret model v2 (on the PC)
+
+winkit/frets_v2_all.bat: prints the fret diagnostics of the current model, trains the phrase sequence model
+(GENERATOR_NOTES.md, "Lead guitar fret model v2") and compares it on dev. Nothing is adopted automatically; to
+ship it, copy `fret_guitar_v2.onnx` into chcompanion/autochart/models. Open: whether it gains at all on real
+charts, and what the diagnostics say the errors are (direction, hand position or chords).
+
 ## Ideas, roughly by expected gain
 
-1. **Guitar lanes (.23–.27 exact).** The weakest number. Bigger fret network, pitch features from the 6-stem
-   guitar stem, and a chord-shape prior learned per song section.
+1. **Guitar lanes (.23–.27 exact).** The weakest number. v2 above; after it, predicted onsets in training and
+   chord size from the audio.
 2. **Rhythm guitar as its own part.** train_rhythm.py exists; the first model failed the acceptance bar, so rhythm
    is a copy of lead. Retry with the 6-stem separator and more official rhythm charts.
 3. **Longer separator fine-tune.** 30k steps took 2.7 h at batch 2 on the RTX 4080; the curve had not flattened.
