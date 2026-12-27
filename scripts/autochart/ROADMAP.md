@@ -48,12 +48,17 @@ many songs survive game identification and the checks (RhythmVerse downloads sta
 fret/reducer/HOPO/star power/density part of the comparison is against the shipped files, not a same-run retrain;
 one seed, so differences near 0.005 can be noise.
 
-## Next: lead guitar fret model v2 (on the PC)
+## Lead guitar fret model v2 (shipped)
 
-winkit/frets_v2_all.bat: prints the fret diagnostics of the current model, trains the phrase sequence model
-(GENERATOR_NOTES.md, "Lead guitar fret model v2") and compares it on dev. Nothing is adopted automatically; to
-ship it, copy `fret_guitar_v2.onnx` into chcompanion/autochart/models. Open: whether it gains at all on real
-charts, and what the diagnostics say the errors are (direction, hand position or chords).
+Trained and compared on the PC (winkit/frets_v2_all.bat): exact lane +.009, contour +.012, hand error -.025 on
+dev. It missed the adoption bar and the owner took it anyway (GENERATOR_NOTES.md, "Lead guitar fret model v2").
+
+## Next: lead guitar hand position (on the PC)
+
+Fret v2 is shipped; its largest remaining error is where the hand sits. winkit/hand_all.bat trains a 2-bar
+hand position model on top of v2, tunes how hard it pulls and compares on dev (GENERATOR_NOTES.md, "Lead
+guitar hand position"). Nothing is adopted automatically: to adopt, copy `hand_guitar.onnx` and `hand_guitar.json`
+from `models_ab_hand` into the app's models.
 
 ## Ideas, roughly by expected gain
 

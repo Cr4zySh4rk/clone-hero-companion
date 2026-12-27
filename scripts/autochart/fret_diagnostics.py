@@ -26,7 +26,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import eval_generate as E  # noqa: E402
 import gen_data as G  # noqa: E402
-from chcompanion.autochart import chartio, density, fretv2, generate, pitched  # noqa: E402
+from chcompanion.autochart import chartio, density, fretv2, generate, hand, pitched  # noqa: E402
 from chcompanion.autochart.chartio import OPEN  # noqa: E402
 
 DIFFS = ("expert", "hard", "medium", "easy")
@@ -188,7 +188,8 @@ def evaluate(split: str = "dev", full: bool = True, songs: list | None = None) -
                     for name, part in by.items():
                         count(sections[(mode, name)], ref, gen, part, 192)
         print(song["key"], flush=True)
-    out = {"songs": used, "fret_model": "v2" if fretv2.enabled() else "v1", "modes": {}, "sections": {}}
+    out = {"songs": used, "fret_model": "v2" if fretv2.enabled() else "v1",
+           "hand_model": bool(fretv2.enabled() and hand.enabled()), "modes": {}, "sections": {}}
     for (mode, diff), c in total.items():
         out["modes"].setdefault(mode, {})[diff] = metrics(c)
     for (mode, name), c in sections.items():
@@ -198,7 +199,7 @@ def evaluate(split: str = "dev", full: bool = True, songs: list | None = None) -
 
 def summary(result: dict) -> str:
     lines = [f"== lead guitar fret diagnostics: {result['songs']} dev songs, separated stems, "
-             f"fret model {result['fret_model']}"]
+             f"fret model {result['fret_model']}" + (" + hand position" if result.get("hand_model") else "")]
     keys = ("exact", "root", "chord_shape", "contour", "contour_moving", "interval", "hand_error", "hand_bias",
             "shift_gain")
     head = f"{'':22}{'notes':>8}" + "".join(f"{k[:12]:>13}" for k in keys)

@@ -151,6 +151,11 @@ ones). A difference there can come from retraining on this PC as much as from th
 base, trains `fret_guitar_v2.onnx` (with the extra official charts too if they are cached;
 `CHC_AC_FRETS_V2_EXTRA=0` in settings.bat leaves them out) and writes `ab_out\compare_frets_v2.txt`.
 
+## Lead guitar hand position
+`hand_all.bat` (needs frets_v2_all.bat first; no other job running): copies `models_ab_frets_v2` to
+`models_ab_hand`, trains `hand_guitar.onnx` on the same cached examples, tunes `hand_guitar.json` on dev and
+writes `ab_out\compare_hand.txt`. Log `logs\ab_hand.log`; `ab_out\hand\ALL_DONE.txt` or `FAILED.txt`.
+
 ## Handing results back
 Run `pack.bat`, then send `winkit_out.zip`: new models, checkpoints, the comparison, logs and metrics.
 The exported separator is `winkit_out\htdemucs6s-ft-v1-fp16.onnx` with its size and SHA-256 in the

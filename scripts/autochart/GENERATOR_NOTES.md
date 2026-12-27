@@ -14,6 +14,7 @@ The optional rhythm guitar is a weave of the lead and bass parts (`rhythm.py`, s
 | bass, guitar | `bass.onnx` / `guitar.onnx`: onset, chord, sustain, open | grid snapping, sustain rules, harmonic-salience pitch |
 | frets | `fret_bass.onnx` / `fret_guitar.onnx`: pitch contour + previous fret -> fret, chord shape | Viterbi |
 | lead frets v2 | `fret_guitar_v2.onnx` when present: phrase sequence model (see "Lead guitar fret model v2") | Viterbi |
+| lead hand position | `hand_guitar.onnx` when present (with v2): where the hand sits per 2 bars (see "Lead guitar hand position") | Viterbi |
 | conventions | `conventions.json`: thresholds (tuned on dev), sustain gap/length, star power spacing (counted) | |
 
 ## Data and splits
@@ -747,7 +748,7 @@ at the cost of exact lane agreement (.356 -> .338), which is accepted. The open-
 **Still provisional:** the open shares and the crowding cap have not had the full three-style comparison
 (`eval_styles.py`: officials, dev separated and true, then final once).
 
-## Lead guitar fret model v2 (not yet trained on real data)
+## Lead guitar fret model v2 (shipped)
 
 Problem: lead Expert exact-lane agreement with official charts is about .22-.27. v1 judges every note on its own
 (summaries of the neighbourhood plus the previous fret).
@@ -782,3 +783,39 @@ uses (slightly optimistic; check a winner on final once); bars are taken as four
 `fret_diagnostics.py`: exact lane, chord shape, distance of wrong frets, contour, intervals, hand position per 2
 bars, per section and difficulty, with misses split into chord / position / direction; "chart" mode gives the
 official notes so only the fret model is measured.
+
+## Lead guitar hand position (not yet trained on real data)
+
+Dev diagnostics of v2 (official notes given): exact .304, root .368, hand error (mean |2-bar mean fret - official|)
+.593; root agreement would gain .25 if every 2-bar position were right (`shift_gain`).
+
+**Design** (`chcompanion/autochart/hand.py`, shared by training and the app; `train_hand.py`):
+
+* One row of 41 inputs per 2-bar window that has notes: the window's pitches as ranks within the song and against
+  the song's 5th-95th percentile (mean, median, extremes); spread and movement; spectral centroid rank; density
+  and chord share; the ranks of the neighbouring 2 and 4 windows; where the window's level ranks among all windows;
+  mean / spread / extremes of v2's own frets in the window; the song's range and level.
+* Network: linear 64, two bidirectional GRU layers (48 each way) over the song's windows, two output heads
+  (Harmonix, Neversoft; the hybrid app uses Harmonix), each a distribution over 0..4 in quarter frets.
+  ~90k parameters, ~0.4 MB ONNX, CPU.
+* Data: official charts, the fret caches and spectra v2 was trained from (true and separated stems). v2's frets
+  are blurred with noise in training because v2 is better on songs it has seen. Target: mean official root fret
+  of the window (open left out). Loss: cross-entropy to a narrow bell around it + absolute error of the expected
+  value, weighted by the window's notes. Early stopping: dev hand error.
+* Decoding: v2 decodes, the window means of its frets are taken, then each note's fret probabilities are weighted
+  by a bell around `predicted position + keep * (note's fret - window mean)`, width `sqrt(width^2 + predicted
+  spread^2)`, strength `strength`, blended from window to window by `smooth`, and the Viterbi decode runs again.
+  With `keep` 1 the hand moves and the phrase keeps its shape. Notes, chord flags and sustains are never changed
+  (a chord's root can move, as any note's).
+* `hand_guitar.json` holds strength / width / keep / smooth, grid-searched on dev by the A/B with chord share,
+  change rate, big jumps and distinct frets within 10 % of v2 alone; strength 0 if nothing allowed helps.
+* Used only with fret v2; `CHC_AUTOCHART_HAND=0` turns it off.
+
+**A/B** (`winkit/hand_all.bat`): train into `models_ab_hand`, tune, compare with `models_ab_frets_v2` on dev.
+Adopt if full-generator Expert exact lane +.01, or root +.02, or hand error -.05, with no accuracy measure (lane,
+root, contour, chord shape, hand error, onset F) worse by more than .005; reject only for grammar violations or
+NPS / chord share / fret change / big jumps up over 20 %.
+
+**Limits**: the epoch and the pull's setting are both chosen on the dev songs the A/B reports, so the gain is
+optimistic (check a winner on final once); training and tuning use official onsets and chords; windows are fixed
+2-bar blocks counted from tick 0 (four beats a bar).

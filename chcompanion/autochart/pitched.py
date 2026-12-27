@@ -7,7 +7,8 @@
 4. A network learned from official charts maps the pitch *contour* to frets (``fret_<instrument>.onnx``):
    frets are relative, so it sees each pitch against its neighbourhood and the previous fret.
 
-Lead guitar uses the sequence model of fretv2.py instead when the models folder has it.
+Lead guitar uses the sequence model of fretv2.py instead when the models folder has it, and then the hand
+position step of hand.py on top of it.
 Without the model files, spectral flux and a rank-based fret rule are used.
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ import numpy as np
 
 from . import features as F
 from . import fretv2
+from . import hand
 from . import net
 from .beats import TICKS_PER_BEAT, BeatGrid, onset_envelope
 from . import hybridbass
@@ -309,6 +311,10 @@ def notes_from_events(instrument: str, audio: np.ndarray, ev: dict, style: str =
         if step_bonus:
             prior = prior + hybridbass.step_prior(pitch["midi"], step_bonus)
         frets = decode_frets(prob, allow_open, prior)
+        if v2 and hand.enabled():
+            # pull the decoder to where the hand should sit in each two-bar window, and decode again
+            prob = hand.reweigh(prob, frets, pitch["midi"], ticks, ev["time"], chord, audio, style)
+            frets = decode_frets(prob, allow_open, prior)
         prevs = np.concatenate([[0], frets[:-1] + 1])
         shapes = prob[np.arange(len(frets)), prevs, FRETS:]
     else:
