@@ -5,6 +5,7 @@ and to choose the tap threshold.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_data as G  # noqa: E402
-from density_ref import official_charts  # noqa: E402
+from density_ref import folder_of, official_charts  # noqa: E402
 from train_reducer import export  # noqa: E402
 from chcompanion.autochart import chartio, hopo  # noqa: E402
 
@@ -32,11 +33,14 @@ def song_threshold(ini: dict, res: int) -> int:
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out", type=Path, default=hopo.MODEL_PATH)
+    args = ap.parse_args()
     from sklearn.ensemble import HistGradientBoostingClassifier
     rng = np.random.default_rng(7)
     train, held = [[], [], []], [[], [], []]
     for style, md5, chart in official_charts():
-        ini = chartio.read_song_ini(G.DATA / "official" / "charts" / md5)
+        ini = chartio.read_song_ini(folder_of(md5))
         out = held if int(md5[:4], 16) % 10 == 0 else train
         for (inst, diff), notes in chart.parts.items():
             if inst == "drums" or len(notes) < 24:
@@ -64,7 +68,7 @@ def main():
             print(f"{name:9} {diff:6} n={m.sum():7d} natural={np.mean(nat[m] == hy[m]):.4f} "
                   f"model={np.mean(pred[m] == hy[m]):.4f}", flush=True)
     # checkpoint: a usable HOPO model while the tap model trains
-    hopo.MODEL_PATH.write_text(json.dumps({"hopo": export(model), "tap": None}, separators=(",", ":")))
+    args.out.write_text(json.dumps({"hopo": export(model), "tap": None}, separators=(",", ":")))
     print("checkpoint: hopo written", flush=True)
     # taps: Neversoft only
     ns, hns = x[:, 1] > 0.5, hx[:, 1] > 0.5
@@ -82,8 +86,8 @@ def main():
             best = (score, float(thr))
     data = {"hopo": export(model), "tap": export(tap) if best[1] <= 1 else None,
             "tap_threshold": round(best[1], 3)}
-    hopo.MODEL_PATH.write_text(json.dumps(data, separators=(",", ":")))
-    print("wrote", hopo.MODEL_PATH, hopo.MODEL_PATH.stat().st_size, "tap threshold", best[1])
+    args.out.write_text(json.dumps(data, separators=(",", ":")))
+    print("wrote", args.out, args.out.stat().st_size, "tap threshold", best[1])
 
 
 if __name__ == "__main__":

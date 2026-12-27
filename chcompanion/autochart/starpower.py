@@ -211,7 +211,7 @@ def place(notes: list, chart: Chart, style: str, instrument: str, others: list =
     instruments already have; ``lower`` are note lists of easier difficulties, each of which must keep a
     note in every phrase.
     """
-    model = model or load_model()
+    model = model or load_model(str(MODEL_PATH))
     if model is None:
         raise FileNotFoundError("models/starpower.json is missing")
     part = Part(notes, chart, style, instrument, list(others))

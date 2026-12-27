@@ -67,6 +67,14 @@ def index_songs(root: Path) -> list:
     return songs
 
 
+def extra_songs() -> list:
+    """The charts of fetch_official_extra.py as index_songs() entries; the style comes from their manifest."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import official_extra as OX
+    return [{"style": row["style"], "folder": folder, "title": _plain(row.get("name") or folder.name),
+             "key": song_key(row.get("artist", ""), row.get("name") or folder.name)} for row, folder in OX.rows()]
+
+
 def load(song: dict) -> dict:
     if "chart" not in song:
         song["chart"], song["ctx"] = read_chart(song["folder"]), {}
@@ -544,6 +552,8 @@ def main() -> None:
         return
     if not args.reuse:
         official = index_songs(args.official) if args.official else []
+        if os.environ.get("CHC_AC_OFFICIAL_EXTRA") == "1":
+            official += extra_songs()
         excluded = {s["key"] for s in test}
         if args.external:
             for part in ("dev", "final"):

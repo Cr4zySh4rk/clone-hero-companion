@@ -158,7 +158,7 @@ def run_all(songs: dict, workers: int):
 def calibrate(count: int, workers: int, limits: dict) -> dict:
     """The lag of official charts (their median is "zero"), and how many of them the limits would reject."""
     import corpus as C
-    found = [s for s in C.official_charts() if s["stems"].is_dir()]
+    found = [s for s in C.official_charts(extra=False) if s["stems"].is_dir()]
     found.sort(key=lambda s: hashlib.md5(s["key"].encode()).hexdigest())
     results = []
     for key, m in run_all({s["key"]: (s["folder"], s["stems"]) for s in found[:count]}, workers):

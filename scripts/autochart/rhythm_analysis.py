@@ -90,6 +90,10 @@ def discover(data: Path) -> list:
             continue
         add(row["md5"], root / "charts" / row["md5"], row["style"], row.get("name", ""), row.get("artist", ""),
             "official")
+    import official_extra as OX
+    for row, folder in OX.rows():                    # [] unless CHC_AC_OFFICIAL_EXTRA=1
+        if "rhythm" in row["levels"]:
+            add(OX.uid(row), folder, row["style"], row.get("name", ""), row.get("artist", ""), "official")
     return out
 
 

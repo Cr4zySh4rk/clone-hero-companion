@@ -70,6 +70,13 @@ def community_signature(env: dict) -> list:
             *(env.get(f"CHC_AC_COMMUNITY_{k}", "") for k in ("WEIGHT", "MAX_VIOL", "FRETS", "FRET_WEIGHT"))]
 
 
+def extra_signature() -> list:
+    """Extra inputs of a step that learns from the extra official charts (CHC_AC_OFFICIAL_EXTRA=1)."""
+    path = K.DATA / "official_extra" / "manifest.json"
+    return [hashlib.md5(path.read_bytes()).hexdigest() if path.is_file() else "",
+            len(list((K.CACHE / "corpus_extra").glob("*.json")))]
+
+
 def step_env(step: dict, values: dict) -> dict:
     env = dict(os.environ)
     env.update({k: expand([v], values)[0] for k, v in step.get("env", {}).items()})
@@ -82,6 +89,8 @@ def step_signature(step: dict, cfg: dict, values: dict, after: list) -> str:
     env = step_env(step, values)
     if env.get("CHC_AC_COMMUNITY") == "1":     # (left out otherwise, so official steps keep their hashes)
         parts.append(community_signature(env))
+    if env.get("CHC_AC_OFFICIAL_EXTRA") == "1":
+        parts.append(extra_signature())
     for path in expand(step.get("inputs", []), values):    # files whose content the step depends on
         parts.append(open(path, encoding="utf-8").read() if os.path.isfile(path) else "")
     return json.dumps(parts)

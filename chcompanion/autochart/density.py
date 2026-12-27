@@ -171,7 +171,7 @@ def load_reference(path: str = str(REF_PATH)) -> dict:
 def reference(style: str, instrument: str, difficulty: str, metric: str, q: int = 50,
               default: float | None = None) -> float | None:
     """A quantile (10, 25, 50, 75, 90) of a metric over the official charts."""
-    row = load_reference().get(style, {}).get(instrument, {}).get(difficulty, {}).get(metric)
+    row = load_reference(str(REF_PATH)).get(style, {}).get(instrument, {}).get(difficulty, {}).get(metric)
     return default if not row else row["q"][QUANTILES.index(q)]
 
 

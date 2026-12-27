@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import community as CM  # noqa: E402
 import corpus as C  # noqa: E402
 import gen_data as G  # noqa: E402
+import official_extra as OX  # noqa: E402
 from chcompanion.autochart import pitched as P  # noqa: E402
 from chcompanion.autochart.chartio import OPEN  # noqa: E402
 from chcompanion.autochart.separate import decode_audio  # noqa: E402
@@ -41,9 +42,15 @@ def read_examples(paths: list, shapes: bool = True) -> tuple:
 
 def corpus_examples(inst: str) -> tuple:
     """The official examples of every corpus song, and how many song files."""
-    paths = list(C.DIR.glob(f"*.fret-{inst}.npz"))
-    if G.env("CHC_AC_FRET_SEP", 1, int):            # also pitch heard in separated stems, where cached
-        paths += C.DIR.glob(f"*.sepfret-{inst}.npz")
+    kinds = ["fret"] + (["sepfret"] if G.env("CHC_AC_FRET_SEP", 1, int) else [])     # sepfret: separated stems
+    paths = [p for kind in kinds for p in C.DIR.glob(f"*.{kind}-{inst}.npz")]
+    if OX.enabled():
+        allowed = OX.cached_keys()
+        more = [p for kind in kinds for p in OX.cache_dir().glob(f"*.{kind}-{inst}.npz")
+                if p.name.rsplit(f".{kind}-", 1)[0] in allowed]
+        if not more:
+            raise SystemExit(f"CHC_AC_OFFICIAL_EXTRA=1 but no extra {inst} fret examples are cached")
+        paths += more
     for path in paths:
         if path.name.startswith(CM.PREFIX):
             raise SystemExit(f"community example in the official corpus: {path}")

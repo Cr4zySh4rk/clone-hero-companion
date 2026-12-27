@@ -40,6 +40,14 @@ rhythm_community.bat for the weave. Nothing is adopted automatically. Open: whet
 hold on real audio (its report shows how many official charts they reject), and how much of a 0.005 onset F gain is
 run-to-run noise (batch order depends on thread timing).
 
+## Next: extra official charts (on the PC)
+
+winkit/official_extra_all.bat: official Harmonix/Neversoft uploads missing from our set (select, download,
+fidelity check), then the ab_official_extra job (only the extra arm trains; base = models_ab_official). Open: how
+many songs survive game identification and the checks (RhythmVerse downloads stay off without permission); the
+fret/reducer/HOPO/star power/density part of the comparison is against the shipped files, not a same-run retrain;
+one seed, so differences near 0.005 can be noise.
+
 ## Ideas, roughly by expected gain
 
 1. **Guitar lanes (.23–.27 exact).** The weakest number. Bigger fret network, pitch features from the 6-stem

@@ -55,7 +55,7 @@ echo SUCCESS: %STEP% >> "%LOG%"
 
 set "STEP=install the other Python packages"
 echo [5/6] %STEP% ...
-"%UV%" pip install --python "%PY%" torch==2.7.1 torchaudio==2.7.1 demucs==4.1.0 numpy onnx==1.17.0 onnxruntime==1.19.2 soundfile tqdm scikit-learn --extra-index-url https://download.pytorch.org/whl/cu126 --index-strategy unsafe-best-match >> "%LOG%" 2>&1
+"%UV%" pip install --python "%PY%" torch==2.7.1 torchaudio==2.7.1 demucs==4.1.0 numpy onnx==1.17.0 onnxruntime==1.19.2 soundfile tqdm scikit-learn py7zr --extra-index-url https://download.pytorch.org/whl/cu126 --index-strategy unsafe-best-match >> "%LOG%" 2>&1
 if errorlevel 1 goto fail
 echo SUCCESS: %STEP% >> "%LOG%"
 

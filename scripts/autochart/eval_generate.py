@@ -368,7 +368,8 @@ def main():
     print(f"== {args.split} / {args.mode} stems{' / official beats' if args.oracle_beats else ''}")
     show(result)
     if args.json:
-        Path(args.json).write_text(json.dumps(result, indent=1))
+        sp = {inst: starpower.summary(c) for inst, c in starpower._POOL.items()}    # pooled by eval_hook
+        Path(args.json).write_text(json.dumps(result | {"starpower": sp}, indent=1))
 
 
 if __name__ == "__main__":

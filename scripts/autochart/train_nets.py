@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import community as CM  # noqa: E402
 import corpus as C  # noqa: E402
 import gen_data as G  # noqa: E402
+import official_extra as OX  # noqa: E402
 from chcompanion.autochart import features as F  # noqa: E402
 from chcompanion.autochart.chartio import OPEN  # noqa: E402
 
@@ -207,6 +208,17 @@ def community_keys() -> set:
     return _community_keys
 
 
+_extra_keys = None
+
+
+def extra_keys() -> set:
+    """The cached extra official charts (read once per run)."""
+    global _extra_keys
+    if _extra_keys is None:
+        _extra_keys = OX.cached_keys()
+    return _extra_keys
+
+
 def corpus_songs(task: str, have: dict) -> list:
     """Songs cached so far that can teach this task (``have``: already loaded ones, by key). Official ones,
     plus the eligible community ones when CHC_AC_COMMUNITY=1."""
@@ -215,6 +227,11 @@ def corpus_songs(task: str, have: dict) -> list:
     if CM.enabled():
         allowed, folder, w = community_keys(), CM.cache_dir(), CM.weight()
         sources += [(path, folder, w) for path in sorted(folder.glob("*.json")) if path.stem in allowed]
+    if OX.enabled():
+        allowed, folder = extra_keys(), OX.cache_dir()
+        if not allowed:
+            raise SystemExit("CHC_AC_OFFICIAL_EXTRA=1 but no extra chart is cached (winkit/extra_cache.py)")
+        sources += [(path, folder, 1.0) for path in sorted(folder.glob("*.json")) if path.stem in allowed]
     for path, folder, weight in sources:
         key = path.stem
         if key in have:

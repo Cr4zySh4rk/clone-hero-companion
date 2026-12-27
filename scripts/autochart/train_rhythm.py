@@ -91,6 +91,10 @@ def chart_only() -> list:
         folder = C.OFFICIAL / "charts" / e["md5"]
         if "rhythm" in e["levels"] and (folder / "notes.mid").exists() and C.clean(e["name"]) not in banned:
             out.append({"folder": folder, "style": e["style"], "ini": C.chartio.read_song_ini(folder)})
+    import official_extra as OX
+    out += [{"folder": folder, "style": row["style"], "ini": C.chartio.read_song_ini(folder)}
+            for row, folder in OX.rows()                  # [] unless CHC_AC_OFFICIAL_EXTRA=1
+            if "rhythm" in row["levels"] and (folder / "notes.mid").exists() and C.clean(row["name"]) not in banned]
     return out
 
 

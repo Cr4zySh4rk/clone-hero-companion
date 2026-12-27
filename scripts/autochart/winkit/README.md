@@ -116,6 +116,34 @@ Settings (`settings.bat`): `CHC_AC_COMMUNITY_WEIGHT` (0.5, a community song agai
 `CHC_AC_COMMUNITY=1` (default 0) also adds community songs to the ordinary `train_generator.bat` /
 `finetune_demucs.bat`; leave it at 0 unless the A/B said so.
 
+## Extra official charts
+
+Harmonix and Neversoft charts that are on Chorus Encore / RhythmVerse but not in the official set. Double-click
+(or run) `app2\scripts\autochart\winkit\official_extra_all.bat`. It is resumable and ends with
+`data\official_extra\ALL_DONE.txt` or `FAILED.txt` (progress in `data\official_extra\steps.log`).
+
+Before: the cached listing (`fetch_community.bat` / `fetch_community.py enumerate`), `separate.bat`, and
+`ab_community.bat` (its `models_ab_official` is the base arm). Free disk: up to 80 GB of downloads plus about
+60 GB of feature cache.
+
+| step | what it does |
+|---|---|
+| select | official-looking uploads from the cached listing, mapped to a game and a style. Left out: Beenox, Vicarious, Underground Development, FreeStyleGames games, DJ Hero, Rock Band Network, customs, a second name in the charter credit, an unidentified game, test songs, songs we already have. One entry per song. Counts per game, and the commonest unidentified credits, in `selected.json` |
+| download | the best upload of each song; if it fails a check, the next. RhythmVerse only with its owners' permission (see the .bat) |
+| check | parses; all four difficulties; rule breaks no higher than the 99th percentile of the real official set; chart and audio within 10 s; studio-only credit; Expert note count against the song's other uploads. Writes `manifest.json` and `check_report.json` |
+| ab_official_extra | trains **only the extra arm** (`models_ab_extra`): timing nets with the settings `ab_community.bat` used, fret nets, reducer, HOPO, star power, density, conventions, tuning. Compares with `models_ab_official` (not retrained) on dev: `ab_out\compare_extra.txt` / `.json` |
+
+`CHC_AC_OFFICIAL_EXTRA=1` (default: unset) adds the extra charts to the official loaders; the job sets it for
+its own training steps only. Their cache is `work\cache\corpus_extra`, so other jobs are unaffected.
+
+Verdict: `reject` (grammar violation, or NPS / chord share / fret change rate / big-jump share over 20 % up);
+`no accuracy gain` (none of mean Expert onset F +0.005, mean lanes +0.01, mean reducer F +0.01, or something
+fell by more than 0.005); `accepted with drift` (listed); `pass`. Nothing is adopted automatically.
+
+Limit of this comparison: only the base arm's timing nets and conventions come from `ab_community.bat`; its
+fret, reducer, HOPO, star power and density files are the ones already in that folder (copies of the shipped
+ones). A difference there can come from retraining on this PC as much as from the extra charts.
+
 ## Handing results back
 Run `pack.bat`, then send `winkit_out.zip`: new models, checkpoints, the comparison, logs and metrics.
 The exported separator is `winkit_out\htdemucs6s-ft-v1-fp16.onnx` with its size and SHA-256 in the

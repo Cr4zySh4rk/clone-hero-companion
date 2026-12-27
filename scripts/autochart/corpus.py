@@ -31,6 +31,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_data as G  # noqa: E402
+import official_extra as OX  # noqa: E402
 from chcompanion.autochart import chartio, features as F, pitched as P  # noqa: E402
 from chcompanion.autochart.chartio import OPEN  # noqa: E402
 from chcompanion.autochart.separate import decode_audio  # noqa: E402
@@ -62,11 +63,14 @@ def test_keys() -> set:
     return {(clean(s["ini"].get("name")), clean(s["ini"].get("artist"))) for s in songs}
 
 
-def official_charts() -> list:
-    """Every chart under <data>/official that is by Harmonix or Neversoft and not a test song."""
+def official_charts(extra: bool = True) -> list:
+    """Every chart under <data>/official that is by Harmonix or Neversoft and not a test song.
+
+    ``extra``: with CHC_AC_OFFICIAL_EXTRA=1, the charts of fetch_official_extra.py too."""
     root = OFFICIAL / "charts"
+    more = OX.songs() if extra else []
     if not root.is_dir():
-        return []
+        return more
     banned = test_keys()
     titles = {t for t, _a in banned}
     out = []
@@ -84,13 +88,13 @@ def official_charts() -> list:
             continue
         out.append({"key": f"off-{folder.name[:12]}", "folder": folder, "style": style, "ini": ini,
                     "title": key[0], "artist": key[1], "stems": OFFICIAL / "stems" / folder.name, "split": "train"})
-    return out
+    return out + more
 
 
 def training_songs() -> list:
     songs = [s for s in G.library_songs() if s["split"] == "train" and s["stems"].is_dir()]
     seen = {(clean(s["ini"].get("name")), clean(s["ini"].get("artist")), s["style"]) for s in songs}
-    for s in official_charts():
+    for s in official_charts(extra=False):     # extra charts are cached apart (winkit/extra_cache.py)
         k = (s["title"], s["artist"], s["style"])
         if s["stems"].is_dir() and k not in seen:
             seen.add(k)
@@ -162,6 +166,8 @@ def build(song: dict, dest: Path | None = None, audio: dict | None = None, commu
     dest = dest or DIR
     if dest == DIR and (community or song.get("style") == "community"):
         raise SystemExit(f"community song {key} may not enter the official corpus")
+    if dest == DIR and key.startswith(OX.PREFIX):
+        raise SystemExit(f"extra song {key} is cached apart from the official corpus")
     done = dest / f"{key}.json"
     if done.exists():
         return False
