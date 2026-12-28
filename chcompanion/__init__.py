@@ -1,7 +1,7 @@
 import os as _os
 from pathlib import Path as _Path
 
-__version__ = "2.13.2"
+__version__ = "2.14.0"
 
 # Beta builds ship a `beta` marker file next to the package (see build.yml); developers set CHC_BETA=1.
 # Features that are not ready for everyone (Auto-chart) exist only when this is on.

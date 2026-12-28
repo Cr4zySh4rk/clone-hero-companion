@@ -24,7 +24,7 @@ Charts with a vocals part already show lyrics. For the rest, time-synced lyrics 
 - Built-in player to listen to any chart's audio
 
 ### Auto-chart
-Make a chart for a song nobody has charted: drums, lead guitar and bass in Easy, Medium, Hard and Expert.
+Make a chart for a song nobody has charted: drums, lead guitar, bass and rhythm guitar in Easy, Medium, Hard and Expert. Rhythm guitar weaves the lead's riffs and the bass groove together.
 - Start from an audio file (MP3, OGG, Opus, WAV, FLAC or M4A), a song search, or a Spotify, Apple Music, YouTube Music or YouTube link (audio is fetched from YouTube)
 - Fill in missing instruments and difficulties for songs already in your library; existing parts are never regenerated
 - Charting runs on your computer; the instrument separation model is downloaded once on first use, and about 2 GB of free memory is needed

@@ -8,7 +8,7 @@
 - Lyrics: charts with a vocals part already show lyrics; for the rest, time-synced lyrics from LRCLIB are written into the chart and aligned to the chart's audio.
 - Library manager: fast list for thousands of songs, filters (no video, low-res video, no lyrics, favourites, recently added, disabled), one-click metadata (album, year, genre, length, album art), per-song sync editor, duplicate finder, setlists, chart pack export.
 - Chart downloader: search Chorus Encore and RhythmVerse, preview audio, one-click install of .sng, .zip and .7z, Spotify playlist import.
-- Auto-chart: makes drums, lead guitar and bass charts in Easy, Medium, Hard and Expert from an MP3 or other audio file, a song search, or a Spotify, Apple Music or YouTube link, and fills in missing instruments and difficulties for songs already in your library. Charting runs on your computer (a model is downloaded once on first use). Computer-made charts do not match hand-made ones.
+- Auto-chart: makes drums, lead guitar, bass and rhythm guitar charts in Easy, Medium, Hard and Expert (rhythm guitar weaves the lead and bass parts together) from an MP3 or other audio file, a song search, or a Spotify, Apple Music or YouTube link, and fills in missing instruments and difficulties for songs already in your library. Charting runs on your computer (a model is downloaded once on first use). Computer-made charts do not match hand-made ones.
 - Favourites and stats: favourites become a Favourites setlist inside Clone Hero; optional account syncs favourites and play stats; read-only CH Leaderboards scores.
 - Works while you play: follows Clone Hero's log file and prepares a song as soon as you highlight it; a Now Playing screen shows video and lyrics in sync.
 
